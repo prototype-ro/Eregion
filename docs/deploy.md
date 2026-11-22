@@ -100,11 +100,11 @@ arrive at the contact address in the footer.
 
 ## Free hosting: the site on Vercel, the API on Oracle Cloud
 
-Nothing here costs money. The site gets an address like `eregion.vercel.app`; the API sits on a free Oracle machine
+Nothing here costs money. The site gets an address like `eregiondecks.vercel.app`; the API sits on a free Oracle machine
 behind its own address that only the site uses. A real domain can be added to Vercel later without changing anything else.
 
 ```
-visitor -> eregion.vercel.app (Vercel) -> /api/* -> eregion-api.duckdns.org (Caddy on Oracle) -> API -> Postgres
+visitor -> eregiondecks.vercel.app (Vercel) -> /api/* -> eregion-api.duckdns.org (Caddy on Oracle) -> API -> Postgres
 ```
 
 ### 1. The API machine (Oracle Cloud Always Free)
@@ -148,7 +148,7 @@ cp .env.example .env   # then fill in:
 ```bash
 EREGION_API_DOMAIN=eregion-api.duckdns.org
 EREGION_PROXY_SECRET=...                       # openssl rand -hex 32; the same value goes into Vercel
-EREGION_PUBLIC_URL=https://eregion.vercel.app  # the site's address, for links in emails
+EREGION_PUBLIC_URL=https://eregiondecks.vercel.app  # the site's address, for links in emails
 EREGION_JWT_SECRET=...                         # openssl rand -base64 48
 EREGION_DB_PASSWORD=...                        # openssl rand -base64 24
 SPRING_MAIL_HOST=smtp.gmail.com
@@ -175,7 +175,7 @@ The API refuses every request without the secret, so nobody can skip the site an
 3. **Environment variables**:
    - `BACKEND_URL` = `https://eregion-api.duckdns.org`
    - `EREGION_PROXY_SECRET` = the same value as on the API machine
-   - `SITE_URL` = `https://eregion.vercel.app` (the address Vercel gives the project; rename it in the project's
+   - `SITE_URL` = `https://eregiondecks.vercel.app` (the address Vercel gives the project; rename it in the project's
      Domains settings)
 4. Deploy, open the site, and run the hand check from "Deploy" above: sign up, the confirmation email, a password
    reset, import a list, save two versions, compare them, publish, open the public page signed out.
