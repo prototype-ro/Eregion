@@ -59,8 +59,9 @@ services:
 
       - key: SPRING_MAIL_HOST
         sync: false
+      # Render's free plan blocks outgoing mail on ports 25, 465 and 587. Brevo also listens on 2525 (STARTTLS).
       - key: SPRING_MAIL_PORT
-        value: "587"
+        value: "2525"
       - key: SPRING_MAIL_USERNAME
         sync: false
       - key: SPRING_MAIL_PASSWORD

@@ -167,12 +167,19 @@ A free instance has 512 MB of memory and a tenth of a CPU. `render.yaml` sizes J
 heap. At that size the API starts in about 110 seconds and peaked at about 365 MB while filling the card catalog on a
 new database. Logs are in the service's **Logs** tab, one JSON object per line as described in "Watching it".
 
-### 3. Email (a Gmail account, free)
+### 3. Email (Brevo, free)
 
-Create a Gmail account for the site, turn on 2-step verification, then create an **app password**
-(Google Account, Security, App passwords). Gmail sends about 500 emails a day, enough to start. In Render:
-`SPRING_MAIL_HOST=smtp.gmail.com`, `SPRING_MAIL_USERNAME=the-site@gmail.com`, `SPRING_MAIL_PASSWORD=` the app
-password, `EREGION_MAIL_FROM=Eregion <the-site@gmail.com>`.
+Render's free plan blocks outgoing mail on ports 25, 465 and 587, so a mail provider that also listens on another
+port is needed. Brevo's free plan sends 300 emails a day and listens on 2525, which `render.yaml` already uses.
+
+1. Sign up at brevo.com. Under **Senders**, add the site's address (for example a Gmail account made for the site)
+   and confirm it with the code Brevo emails to it. Brevo may send mail from a free address such as Gmail under its
+   own domain, so it does not land in spam.
+2. **SMTP & API**, **SMTP**: note the **Login** (`…@smtp-brevo.com`) and click **Generate SMTP key** (shown once).
+3. In Render: `SPRING_MAIL_HOST=smtp-relay.brevo.com`, `SPRING_MAIL_USERNAME=` the login, `SPRING_MAIL_PASSWORD=`
+   the key, `EREGION_MAIL_FROM=Eregion <the-site@gmail.com>`.
+
+The API always sends mail over STARTTLS and gives up on an unreachable mail server after 10 seconds.
 
 ### 4. The site (Vercel, free)
 
