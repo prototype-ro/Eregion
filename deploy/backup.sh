@@ -7,7 +7,7 @@
 # Two sources:
 # - the docker compose database on this machine (the default);
 # - a hosted database (Supabase), when EREGION_BACKUP_DB_URL is set, for example
-#   postgresql://postgres.<ref>:<password>@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require
+#   postgresql://postgres.<ref>:<password>@aws-1-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require
 #   Any machine with Docker can run it, such as your own computer. Only the app's tables (schema public) are dumped,
 #   not the host's own schemas, so the dump restores into any Postgres. Uploaded art in a bucket is not in the dump.
 set -euo pipefail

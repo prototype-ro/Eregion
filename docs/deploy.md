@@ -105,25 +105,25 @@ The site gets an address like `eregiondecks.vercel.app`; the API has an address 
 real domain can be added to Vercel later without changing anything else.
 
 ```
-visitor -> eregiondecks.vercel.app (Vercel, iad1) -> /api/* -> eregion-api.onrender.com (Render, Virginia)
-                                                               -> Supabase (us-east-1): Postgres and the art bucket
+visitor -> eregiondecks.vercel.app (Vercel, cle1) -> /api/* -> eregion-api.onrender.com (Render, Ohio)
+                                                               -> Supabase (us-east-2): Postgres and the art bucket
 ```
 
 All three sit in the eastern United States, next to each other. The site's server code calls the API several times
 for one page, and the API calls the database many times for one request, so those hops must be short; the one long
 hop is from the visitor to Vercel. Keep every region below as written: a database in Sao Paulo with the API in
-Virginia would make every page slow.
+Ohio would make every page slow.
 
 ### 1. Database and art (Supabase, free)
 
-1. Create a project at supabase.com, region **East US (North Virginia)**. Keep the database password it asks for.
+1. Create a project at supabase.com, region **East US (Ohio)**. Keep the database password it asks for.
 2. **Turn off the Data API** in the project's Data API settings. Supabase serves every table in the `public` schema
    through a REST API, reachable with the project's public key, for apps whose browser talks to the database.
    Eregion never does, and its tables hold email addresses and password hashes. The migrations also take every right
    on the tables away from the roles that API uses (`V28_19`), so this is a second lock, not the only one. After the
    first deploy, Supabase's Security Advisor may still list "RLS disabled" on the tables: with the Data API off and
    those rights gone, nothing reaches them that way.
-3. **Connect**, then **Session pooler**. Note the host (`aws-0-us-east-1.pooler.supabase.com` or similar) and the
+3. **Connect**, then **Session pooler**. Note the host (`aws-1-us-east-2.pooler.supabase.com` or similar) and the
    user (`postgres.<project ref>`). Use the session pooler, not the others: the direct connection is IPv6 only on the
    free plan and Render cannot reach it, and the transaction pooler (port 6543) does not keep one database connection
    per app connection, which the scheduled jobs' locks need.
@@ -178,7 +178,7 @@ password, `EREGION_MAIL_FROM=Eregion <the-site@gmail.com>`.
 
 1. Import the repository at vercel.com (the free Hobby plan).
 2. **Root Directory**: `frontend`. Vercel finds Next.js by itself; `frontend/vercel.json` runs the server code in
-   Washington (iad1), next to the API.
+   Cleveland (cle1), next to the API.
 3. **Environment variables**:
    - `BACKEND_URL` = `https://eregion-api.onrender.com`
    - `EREGION_PROXY_SECRET` = the same value as on Render

@@ -6,8 +6,8 @@ services:
     name: eregion-api
     runtime: docker
     plan: free
-    # Next to the database (Supabase us-east-1) and the site's server code (Vercel iad1, frontend/vercel.json).
-    region: virginia
+    # Next to the database (Supabase us-east-2) and the site's server code (Vercel cle1, frontend/vercel.json).
+    region: ohio
     branch: main
     dockerContext: ./backend
     dockerfilePath: ./backend/Dockerfile
@@ -31,7 +31,7 @@ services:
       # Supabase, through its shared pooler in session mode (port 5432): reachable over IPv4, and it keeps one
       # database connection per app connection, which the scheduled jobs' advisory locks need. Copy the host and
       # user from Supabase, Connect, Session pooler. Example:
-      # jdbc:postgresql://aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require
+      # jdbc:postgresql://aws-1-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require
       - key: EREGION_DB_URL
         sync: false
       # postgres.<project ref>
@@ -78,7 +78,7 @@ services:
       - key: EREGION_ART_S3_ENDPOINT
         sync: false
       - key: EREGION_ART_S3_REGION
-        value: us-east-1
+        value: us-east-2
       - key: EREGION_ART_S3_BUCKET
         value: eregion-art
       - key: EREGION_ART_S3_ACCESS_KEY
