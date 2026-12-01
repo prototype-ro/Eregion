@@ -7,8 +7,8 @@ const secret = process.env.EREGION_PROXY_SECRET;
 /**
  * What a call from the site's own server tells the API about who it is for. The visitor's address goes along as
  * X-Forwarded-For (as the /api proxy sends it), so the API's per-visitor rate limits count the visitor and not this
- * server. When the API runs on another host (the site on Vercel), the shared secret goes too: the API's proxy turns
- * away calls without it, and the API then believes the visitor's address from X-Eregion-Client-Ip.
+ * server. When the API runs on another host (the site on Vercel), the shared secret goes too: the API turns away
+ * calls without it, and the API then believes the visitor's address from X-Eregion-Client-Ip.
  */
 export function siteHeaders(visitor: string | null): Record<string, string> {
   const sent: Record<string, string> = {};

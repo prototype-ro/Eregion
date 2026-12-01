@@ -8,7 +8,7 @@ import { visitorAddress } from "@/lib/visitorAddress";
  *
  * When the site and the API run on different hosts (the site on Vercel), the API only sees this proxy's
  * address. EREGION_PROXY_SECRET, shared with the API, lets the proxy say who the visitor is: the API believes
- * X-Eregion-Client-Ip only when the secret comes with it, and the API's own proxy turns away calls without it.
+ * X-Eregion-Client-Ip only when the secret comes with it, and turns away calls without it.
  */
 export function proxy(request: NextRequest) {
   const backend = process.env.BACKEND_URL ?? "http://localhost:8080";

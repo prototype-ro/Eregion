@@ -106,7 +106,12 @@ public class SecurityConfig {
 	}
 
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, CorsProperties corsProperties, JwtDecoder jwtDecoder) throws Exception {
+	SecurityFilterChain securityFilterChain(HttpSecurity http, CorsProperties corsProperties, JwtDecoder jwtDecoder,
+			@org.springframework.beans.factory.annotation.Value("${eregion.rate.proxy-secret:}") String proxySecret) throws Exception {
+		if (!proxySecret.isBlank()) {
+			// The site runs on another host and is the only caller the API answers; see SiteOnlyFilter.
+			http.addFilterBefore(new SiteOnlyFilter(proxySecret), org.springframework.security.web.context.SecurityContextHolderFilter.class);
+		}
 		http
 				.csrf(csrf -> csrf.disable())
 				.headers(headers -> headers

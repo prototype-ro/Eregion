@@ -1,0 +1,92 @@
+# The API on Render's free plan, for the free hosting in docs/deploy.md: the site on Vercel, the database and art on
+# Supabase, the API here. In Render: New, Blueprint, pick this repository. Values marked sync: false are asked for
+# once, in the dashboard, and never stored in the repository.
+services:
+  - type: web
+    name: eregion-api
+    runtime: docker
+    plan: free
+    # Next to the database (Supabase us-east-1) and the site's server code (Vercel iad1, frontend/vercel.json).
+    region: virginia
+    branch: main
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /api/health
+    # Only changes to the API rebuild it; the site deploys on Vercel.
+    buildFilter:
+      paths:
+        - backend/**
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: EREGION_ENV
+        value: production
+      # A free instance has 512 MB. A fixed heap leaves room for the rest of the JVM, and stopping the JIT at its first
+      # tier starts the app faster on a tenth of a CPU.
+      - key: JAVA_TOOL_OPTIONS
+        value: -Xmx256m -Xss512k -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=48m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError
+      - key: LOGGING_STRUCTURED_FORMAT_CONSOLE
+        value: ecs
+
+      # Supabase, through its shared pooler in session mode (port 5432): reachable over IPv4, and it keeps one
+      # database connection per app connection, which the scheduled jobs' advisory locks need. Copy the host and
+      # user from Supabase, Connect, Session pooler. Example:
+      # jdbc:postgresql://aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require
+      - key: EREGION_DB_URL
+        sync: false
+      # postgres.<project ref>
+      - key: EREGION_DB_USER
+        sync: false
+      - key: EREGION_DB_PASSWORD
+        sync: false
+      # The free pooler allows few connections; the app needs only a handful.
+      - key: SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE
+        value: "5"
+
+      - key: EREGION_JWT_SECRET
+        generateValue: true
+      # The same value as EREGION_PROXY_SECRET on Vercel (openssl rand -hex 32). With it set, the API answers only the
+      # site; everything but /api/health gets 404 without it.
+      - key: EREGION_PROXY_SECRET
+        sync: false
+      # The site's address, for links in emails and the check on where a request came from.
+      - key: EREGION_PUBLIC_URL
+        value: https://eregiondecks.vercel.app
+      - key: EREGION_CORS_ORIGINS
+        value: https://eregiondecks.vercel.app
+      - key: EREGION_COOKIE_SECURE
+        value: "true"
+
+      - key: SPRING_MAIL_HOST
+        sync: false
+      - key: SPRING_MAIL_PORT
+        value: "587"
+      - key: SPRING_MAIL_USERNAME
+        sync: false
+      - key: SPRING_MAIL_PASSWORD
+        sync: false
+      - key: EREGION_MAIL_FROM
+        sync: false
+      - key: EREGION_MODERATION_EMAIL
+        sync: false
+      - key: EREGION_ADMIN_EMAILS
+        sync: false
+
+      # Uploaded art in Supabase Storage, which speaks S3. Endpoint and keys from Supabase, Storage, S3 Configuration.
+      - key: EREGION_ART_STORE
+        value: s3
+      - key: EREGION_ART_S3_ENDPOINT
+        sync: false
+      - key: EREGION_ART_S3_REGION
+        value: us-east-1
+      - key: EREGION_ART_S3_BUCKET
+        value: eregion-art
+      - key: EREGION_ART_S3_ACCESS_KEY
+        sync: false
+      - key: EREGION_ART_S3_SECRET_KEY
+        sync: false
+      - key: EREGION_ART_S3_PATH_STYLE
+        value: "true"
+      # The free bucket holds 1 GB: art uploads pause for everyone at this total.
+      - key: EREGION_ART_SITE_MB
+        value: "900"

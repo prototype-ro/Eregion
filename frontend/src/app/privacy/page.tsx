@@ -35,7 +35,7 @@ export default function PrivacyPage() {
           <li>Scryfall: your browser loads card images from cards.scryfall.io, which sees your network address like any website you visit.</li>
           <li>Commander Spellbook: the card names in a deck you analyse are sent to find combos. Nothing about you is sent.</li>
           <li>DeepSeek, only when you use the art prompt or lore assistant: your instructions, the deck lore and the card details are sent to DeepSeek to write the answer. Their servers may be outside your country, including in China. Do not put personal information in lore or instructions.</li>
-          <li>The companies that host the site and send its email, which handle data only to provide those services.</li>
+          <li>The companies that host the site and send its email, which handle data only to provide those services. The site, its database and uploaded art are hosted in the United States.</li>
         </ul>
         <p>Nothing is sold.</p>
       </LegalSection>
