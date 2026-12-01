@@ -7,6 +7,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -310,27 +312,24 @@ public class ScryfallClient {
 	}
 
 	/**
-	 * Streams a bulk-data file straight from Scryfall's CDN into {@code consumer}, one card at a time, without holding
-	 * the whole file (tens of megabytes) in memory. The file is gzip-compressed JSON-Lines: one card object per line.
-	 * These downloads are not rate-limited the way the API is, so this does not go through {@link #throttle()}.
+	 * Feeds a bulk-data file from Scryfall's CDN into {@code consumer}, one card at a time, without holding the whole
+	 * file (tens of megabytes) in memory. The file is gzip-compressed JSON-Lines: one card object per line. These
+	 * downloads are not rate-limited the way the API is, so this does not go through {@link #throttle()}.
+	 *
+	 * The compressed file is saved to a temporary file first and read from there. Read straight off the connection, the
+	 * download lasts as long as storing every card does, and on a slow server (a tenth of a CPU, a database across the
+	 * network) Scryfall's CDN gives up on the slow reader part way through ("RST_STREAM: Protocol error").
 	 */
 	public void streamBulkData(String uri, Consumer<ScryfallCard> consumer) {
 		HttpRequest request = HttpRequest.newBuilder(URI.create(uri)).header("User-Agent", userAgent).header("Accept", "application/json").build();
+		Path file = null;
 		try {
-			HttpResponse<InputStream> response = bulkHttp.send(request, HttpResponse.BodyHandlers.ofInputStream());
+			file = Files.createTempFile("scryfall-bulk-", ".jsonl.gz");
+			HttpResponse<Path> response = bulkHttp.send(request, HttpResponse.BodyHandlers.ofFile(file));
 			if (response.statusCode() != 200) {
 				throw new IllegalStateException("Bulk data download answered " + response.statusCode());
 			}
-			try (InputStream raw = response.body();
-					java.util.zip.GZIPInputStream gzip = new java.util.zip.GZIPInputStream(raw);
-					java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(gzip, java.nio.charset.StandardCharsets.UTF_8))) {
-				String line;
-				while ((line = reader.readLine()) != null) {
-					if (!line.isBlank()) {
-						consumer.accept(JSON.readValue(line, ScryfallCard.class));
-					}
-				}
-			}
+			readBulkFile(file, consumer);
 		}
 		catch (IOException ex) {
 			throw new UncheckedIOException(ex);
@@ -338,6 +337,30 @@ public class ScryfallClient {
 		catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 			throw new IllegalStateException("Interrupted while downloading bulk data", ex);
+		}
+		finally {
+			if (file != null) {
+				try {
+					Files.deleteIfExists(file);
+				}
+				catch (IOException ex) {
+					// A leftover temporary file is harmless.
+				}
+			}
+		}
+	}
+
+	/** Reads a gzip-compressed JSON-Lines bulk file, one card per line, into {@code consumer}. */
+	static void readBulkFile(Path file, Consumer<ScryfallCard> consumer) throws IOException {
+		try (InputStream raw = Files.newInputStream(file);
+				java.util.zip.GZIPInputStream gzip = new java.util.zip.GZIPInputStream(raw);
+				java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(gzip, java.nio.charset.StandardCharsets.UTF_8))) {
+			String line;
+			while ((line = reader.readLine()) != null) {
+				if (!line.isBlank()) {
+					consumer.accept(JSON.readValue(line, ScryfallCard.class));
+				}
+			}
 		}
 	}
 
