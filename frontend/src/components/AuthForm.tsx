@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, PATIENT_TIMEOUT_MS } from "@/lib/api";
 import { refreshMe } from "@/lib/me";
 import type { User } from "@/lib/types";
 import { field } from "@/lib/ui";
@@ -38,6 +38,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       await api<User>(isRegister ? "/api/auth/register" : "/api/auth/login", {
         method: "POST",
         body,
+        timeoutMs: PATIENT_TIMEOUT_MS,
       });
       refreshMe();
       router.push(safeNext(params.get("next")));

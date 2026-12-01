@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, PATIENT_TIMEOUT_MS } from "@/lib/api";
 import { getMe, onMeChange } from "@/lib/me";
 import type { User } from "@/lib/types";
 
@@ -27,7 +27,7 @@ export function VerifyNotice() {
   async function resend() {
     setState("sending");
     try {
-      await api("/api/account/resend-verification", { method: "POST" });
+      await api("/api/account/resend-verification", { method: "POST", timeoutMs: PATIENT_TIMEOUT_MS });
       setState("sent");
     } catch (err) {
       setState("failed");

@@ -1,16 +1,31 @@
 export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    public fields?: Record<string, string>,
-  ) {
+  status: number;
+  fields?: Record<string, string>;
+
+  constructor(status: number, message: string, fields?: Record<string, string>) {
     super(message);
+    this.status = status;
+    this.fields = fields;
   }
 }
+
+/**
+ * For requests a person waits on, such as signing up: give up after this long and say so, instead of leaving the
+ * button busy for good. Long enough for an API that was asleep to wake up (about a minute on a free host).
+ */
+export const PATIENT_TIMEOUT_MS = 90_000;
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
+  /** Give up after this many milliseconds. Without it a request waits as long as the server takes. */
+  timeoutMs?: number;
+}
+
+const TOO_SLOW = "The server is taking too long to answer. It may be waking up: try again in a minute.";
+
+function isTimeout(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "TimeoutError";
 }
 
 /**
@@ -18,7 +33,7 @@ interface RequestOptions {
  * backend, so the login cookie is first party and never visible to scripts. Errors arrive
  * as RFC 9457 problem details from the backend.
  */
-export async function api<T>(path: string, { method = "GET", body }: RequestOptions = {}): Promise<T> {
+export async function api<T>(path: string, { method = "GET", body, timeoutMs }: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   // A FormData body (file uploads) sets its own content type with the multipart boundary.
   const isForm = body instanceof FormData;
@@ -31,8 +46,10 @@ export async function api<T>(path: string, { method = "GET", body }: RequestOpti
       headers,
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
       cache: "no-store",
+      signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
     });
-  } catch {
+  } catch (err) {
+    if (isTimeout(err)) throw new ApiError(0, TOO_SLOW);
     throw new ApiError(0, "Cannot reach the server. Check your connection and try again.");
   }
 
@@ -52,6 +69,12 @@ export async function api<T>(path: string, { method = "GET", body }: RequestOpti
   }
 
   // Some answers, like 204 and 202, carry nothing to read.
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (err) {
+    if (isTimeout(err)) throw new ApiError(0, TOO_SLOW);
+    throw err;
+  }
   return (text ? JSON.parse(text) : undefined) as T;
 }

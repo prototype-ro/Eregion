@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { Nav } from "@/components/Nav";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, PATIENT_TIMEOUT_MS } from "@/lib/api";
 import { getMe, refreshMe } from "@/lib/me";
 import { setVariants, usePreferences } from "@/lib/preferences";
 import type { User } from "@/lib/types";
@@ -59,7 +59,7 @@ function Profile({ user }: { user: User }) {
   async function resend() {
     setState("sending");
     try {
-      await api("/api/account/resend-verification", { method: "POST" });
+      await api("/api/account/resend-verification", { method: "POST", timeoutMs: PATIENT_TIMEOUT_MS });
       setState("sent");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not send it.");

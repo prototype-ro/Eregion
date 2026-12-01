@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Nav } from "@/components/Nav";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, PATIENT_TIMEOUT_MS } from "@/lib/api";
 import { field } from "@/lib/ui";
 
 const input = field.lg;
@@ -19,7 +19,7 @@ export default function ForgotPasswordPage() {
     setBusy(true);
     setError(null);
     try {
-      await api("/api/auth/forgot", { method: "POST", body: { email } });
+      await api("/api/auth/forgot", { method: "POST", body: { email }, timeoutMs: PATIENT_TIMEOUT_MS });
       setSent(true);
     } catch (err) {
       setError(err instanceof ApiError ? (err.fields?.email ?? err.message) : "Something went wrong. Try again.");
