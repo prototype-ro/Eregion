@@ -34,7 +34,7 @@ export default function PrivacyPage() {
           <li>Anyone, for a deck you make public: its published version, its name, description and your display name. Art you uploaded for cards in that version is shown with it. Private decks are seen by no one else.</li>
           <li>Scryfall: your browser loads card images from cards.scryfall.io, which sees your network address like any website you visit.</li>
           <li>Commander Spellbook: the card names in a deck you analyse are sent to find combos. Nothing about you is sent.</li>
-          <li>DeepSeek, only when you use the art prompt or lore assistant: your instructions, the deck lore and the card details are sent to DeepSeek to write the answer. Their servers may be outside your country, including in China. Do not put personal information in lore or instructions.</li>
+          <li>Anthropic (Claude), only when you use the art prompt or lore assistant: your instructions, the deck lore and the card details are sent to Anthropic to write the answer. Their servers may be outside your country, including in the United States. Do not put personal information in lore or instructions.</li>
           <li>The companies that host the site and send its email, which handle data only to provide those services. The site, its database and uploaded art are hosted in the United States.</li>
         </ul>
         <p>Nothing is sold.</p>

@@ -81,7 +81,11 @@ public final class DeckDtos {
 			/** Where the role came from: scryfall (community tagged) or regex (a guess from the rules text). */
 			String roleSource,
 			/** The card's other roles. Informational: stats and groups only ever use the main one. */
-			List<String> secondaryRoles) {
+			List<String> secondaryRoles,
+			/** True when the card's second face is a picture of its own, so the site can turn it over. */
+			boolean hasBackFace,
+			/** True for a card on Wizards' Game Changers list. */
+			boolean gameChanger) {
 
 		/** A line with no role, for code that does not know about roles. */
 		public DeckCardLine(UUID cardId, String name, String manaCost, double manaValue, String primaryType, String typeLine,
@@ -90,7 +94,7 @@ public final class DeckDtos {
 				String setName, String collectorNumber, Double priceUsd, String board, int quantity, int owned, List<String> tags) {
 			this(cardId, name, manaCost, manaValue, primaryType, typeLine, colors, colorIdentity, oracleText, commanderLegality, rarity,
 					artist, imageSmall, imageNormal, imageArtCrop, printingId, customPrintingId, setCode, setName, collectorNumber, priceUsd,
-					board, quantity, owned, tags, null, null, List.of());
+					board, quantity, owned, tags, null, null, List.of(), false, false);
 		}
 	}
 

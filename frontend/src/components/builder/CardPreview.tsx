@@ -1,7 +1,12 @@
-import Image from "next/image";
+"use client";
+
+import { useState } from "react";
 import { ManaCost } from "@/components/Mana";
+import { backImage } from "@/lib/cardFace";
 import { formatPrice } from "@/lib/links";
 import type { DeckCardLine } from "@/lib/types";
+import { CardFaces, TurnOverButton } from "./CardFaces";
+import { GameChangerNote } from "./GameChangerBadge";
 
 export function CardPreview({ line, showCollection }: { line: DeckCardLine | null; showCollection: boolean }) {
   if (!line) {
@@ -11,11 +16,21 @@ export function CardPreview({ line, showCollection }: { line: DeckCardLine | nul
       </div>
     );
   }
+  // A new card, or new art for it, starts face up.
+  return <Preview key={`${line.cardId}|${line.imageNormal}`} line={line} showCollection={showCollection} />;
+}
+
+function Preview({ line, showCollection }: { line: DeckCardLine; showCollection: boolean }) {
+  const [flipped, setFlipped] = useState(false);
+  const back = backImage(line.imageNormal, line.hasBackFace);
   return (
     <div className="flex flex-col gap-4">
       {line.imageNormal ? (
-        <div className="relative aspect-[488/680] overflow-hidden rounded-[18px] bg-surface">
-          <Image key={line.cardId} src={line.imageNormal} alt={`${line.name} card image`} fill sizes="300px" className="object-cover" />
+        <div className="flex flex-col gap-3">
+          <div className="relative aspect-[488/680] overflow-hidden rounded-[18px] bg-surface">
+            <CardFaces front={line.imageNormal} back={back} flipped={flipped} alt={`${line.name} card image`} sizes="300px" />
+          </div>
+          {back && <TurnOverButton flipped={flipped} onTurn={() => setFlipped((turned) => !turned)} className="self-start" />}
         </div>
       ) : (
         <div className="flex aspect-[5/7] items-center justify-center rounded-[18px] border border-line bg-surface p-6 text-center text-muted">
@@ -37,6 +52,7 @@ export function CardPreview({ line, showCollection }: { line: DeckCardLine | nul
           {line.setCode.toUpperCase()} {line.collectorNumber}
           {line.rarity ? `, ${line.rarity}` : ""}
         </p>
+        {line.gameChanger && <GameChangerNote className="mt-2.5" />}
         {line.role && (
           <p className="mt-2.5 text-sm text-muted">
             <span className="text-ink">{line.role}</span>

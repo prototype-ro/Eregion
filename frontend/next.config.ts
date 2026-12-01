@@ -54,8 +54,8 @@ const nextConfig: NextConfig = {
   experimental: {
     // Importing a long list can take a while on the backend. The default proxy limit is 30 seconds.
     proxyTimeout: 120_000,
-    // Custom art uploads can be 4 MB (the most Vercel passes on), and the proxy only forwards this much of a body.
-    proxyClientMaxBodySize: "6mb",
+    // Custom art uploads can be 10 MB, and the proxy only forwards this much of a body.
+    proxyClientMaxBodySize: "12mb",
   },
 };
 

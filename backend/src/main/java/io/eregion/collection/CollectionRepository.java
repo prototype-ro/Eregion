@@ -27,7 +27,9 @@ public class CollectionRepository {
 		return jdbc.sql("""
 				SELECT c.id, c.scryfall_id, c.name, c.mana_cost, c.mana_value, c.type_line, c.primary_type,
 				       c.colors, c.color_identity, c.oracle_text, c.power, c.toughness, c.set_code, c.set_name, c.collector_number,
-				       c.rarity, c.artist, c.price_usd, c.image_small, c.image_normal, c.image_art_crop, c.commander_legality,
+				       c.rarity, c.artist, c.price_usd, c.image_small, c.image_normal, c.image_art_crop, c.commander_legality, c.has_back_face,
+				       """ + io.eregion.analysis.BracketFlags.gameChangerSql("c.name") + """
+				        AS game_changer,
 				       """ + io.eregion.card.FunctionalTagSql.columns("c.id") + """
 				       , e.quantity
 				  FROM collection_entries e

@@ -1,11 +1,13 @@
 "use client";
 
-import Image from "next/image";
 import { useState } from "react";
+import { backImage } from "@/lib/cardFace";
 import { copiesLabel, copiesSpoken, pileEdges } from "@/lib/copies";
 import { lineKey, type LineGroup } from "@/lib/groups";
 import type { DeckCardLine } from "@/lib/types";
 import { STD_TAG } from "@/lib/ui";
+import { CardFaces, TurnOverIcon } from "./CardFaces";
+import { GameChangerBadge } from "./GameChangerBadge";
 import { DotsButton, type ViewProps } from "./CardList";
 
 const CARD_RATIO = "aspect-[488/680]";
@@ -40,10 +42,11 @@ function CopiesPill({ quantity, compact = false }: { quantity: number; compact?:
   );
 }
 
-function Badges({ line, isNew }: { line: DeckCardLine; isNew: boolean }) {
+function Badges({ line, isNew, gameChanger }: { line: DeckCardLine; isNew: boolean; gameChanger: boolean }) {
   return (
     <>
       <CopiesPill quantity={line.quantity} compact />
+      {gameChanger && <GameChangerBadge />}
       {isNew && <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold text-on-accent">New</span>}
     </>
   );
@@ -71,6 +74,7 @@ function ShareHeader({ group, share }: { group: LineGroup; share: number }) {
  */
 export function CardStacks({ groups, selectedKey, newKeys, checkCollection, cardSize, readOnly = false, hideGroupHeaders = false, onSelect, onMenu }: ViewProps) {
   const [raised, setRaised] = useState<string | null>(null);
+  const [turned, turn] = useTurned();
   if (groups.length === 0) return <Empty />;
   const strip = Math.round(cardSize * STRIP_RATIO);
   // The card menu button has to fit in the strip, or the next card in the pile cuts it off: the standard 36px where there is room,
@@ -109,20 +113,32 @@ export function CardStacks({ groups, selectedKey, newKeys, checkCollection, card
                         setRaised(front ? null : `${group.title}|${key}`);
                       }}
                       onMouseEnter={() => onSelect(line, "hover")}
-                      aria-label={`${line.name}${line.quantity > 1 ? `, ${copiesSpoken(line.quantity)}` : ""}`}
+                      aria-label={`${line.name}${line.quantity > 1 ? `, ${copiesSpoken(line.quantity)}` : ""}${line.gameChanger ? ", Game Changer" : ""}`}
                       aria-pressed={front}
                       className={`block w-full rounded-[10px] text-left ${
                         front ? "shadow-[0_18px_40px_rgba(0,0,0,0.55)]" : "shadow-[0_-2px_6px_rgba(0,0,0,0.25)]"
                       }`}
                     >
                       <div className={`relative w-full overflow-hidden rounded-[10px] bg-surface ${CARD_RATIO}`}>
-                        {line.imageNormal && <Image src={line.imageNormal} alt="" fill sizes="400px" className={`object-cover ${art(line, checkCollection)}`} />}
+                        {line.imageNormal && (
+                          <CardFaces front={line.imageNormal} back={backImage(line.imageNormal, line.hasBackFace)} flipped={turned.has(key)} sizes="400px" imageClassName={art(line, checkCollection)} />
+                        )}
                         {/* Drawn inside the card, because a card in the stack is cut to its visible strip and an outside outline would be cut with it. */}
                         {selectedKey === key && <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[10px] ring-[3px] ring-accent-text ring-inset" />}
                       </div>
                     </button>
+                    {/* Only on a card shown in full: on a buried one it would be cut off, yet still reachable with Tab. */}
+                    {(last || front) && line.gameChanger && (
+                      <span className="pointer-events-none absolute bottom-[6.5%] left-[7%]">
+                        <GameChangerBadge />
+                      </span>
+                    )}
+                    {(last || front) && backImage(line.imageNormal, line.hasBackFace) && (
+                      <TurnOverIcon name={line.name} flipped={turned.has(key)} onTurn={() => turn(key)} className="absolute top-[34%] right-2" />
+                    )}
                     <span className="pointer-events-none absolute top-0 right-1.5 flex items-center gap-1" style={{ height: strip }}>
-                      <Badges line={line} isNew={newKeys.has(key)} />
+                      {/* A buried card shows only this strip, so its Game Changer mark rides here; a card in full has it bottom left. */}
+                      <Badges line={line} isNew={newKeys.has(key)} gameChanger={!!line.gameChanger && !last && !front} />
                       {!readOnly && (
                         // Shown on hover. A touch screen has no hover, and showing it there for good would cover the mana cost
                         // on every strip, so it is left out: a tap opens the card's sheet, whose More options opens this menu.
@@ -142,8 +158,21 @@ export function CardStacks({ groups, selectedKey, newKeys, checkCollection, card
   );
 }
 
+/** Which double-faced cards in a view are turned over, by line key, and a way to turn one. */
+function useTurned(): [Set<string>, (key: string) => void] {
+  const [turned, setTurned] = useState<Set<string>>(() => new Set());
+  const turn = (key: string) =>
+    setTurned((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  return [turned, turn];
+}
+
 /** Every card as a full image. The image already shows the title, so the name is only in the accessible label. */
 export function CardGallery({ groups, selectedKey, newKeys, checkCollection, cardSize, readOnly = false, hideGroupHeaders = false, onSelect, onMenu }: ViewProps) {
+  const [turned, turn] = useTurned();
   if (groups.length === 0) return <Empty />;
 
   return (
@@ -173,17 +202,28 @@ export function CardGallery({ groups, selectedKey, newKeys, checkCollection, car
                   <button
                     type="button"
                     onClick={() => onSelect(line, "click")}
-                    aria-label={`${line.name}${line.quantity > 1 ? `, ${copiesSpoken(line.quantity)}` : ""}${needs ? ", not owned" : ""}`}
+                    aria-label={`${line.name}${line.quantity > 1 ? `, ${copiesSpoken(line.quantity)}` : ""}${line.gameChanger ? ", Game Changer" : ""}${needs ? ", not owned" : ""}`}
                     className={`relative block w-full rounded-[14px] ${selectedKey === key ? "outline-2 outline-offset-2 outline-accent-text" : ""}`}
                   >
                     <div className={`relative w-full overflow-hidden rounded-[14px] bg-surface ${CARD_RATIO}`}>
-                      {line.imageNormal && <Image src={line.imageNormal} alt="" fill sizes="400px" className={`object-cover ${art(line, checkCollection)}`} />}
+                      {line.imageNormal && (
+                        <CardFaces front={line.imageNormal} back={backImage(line.imageNormal, line.hasBackFace)} flipped={turned.has(key)} sizes="400px" imageClassName={art(line, checkCollection)} />
+                      )}
                     </div>
                   </button>
+                  {backImage(line.imageNormal, line.hasBackFace) && (
+                    <TurnOverIcon name={line.name} flipped={turned.has(key)} onTurn={() => turn(key)} className="absolute top-[34%] right-2" />
+                  )}
                   {/* On the bottom edge, over the artist line and not the name or the cost, and over the pile's edges so the two read together. */}
                   <span className="pointer-events-none absolute -bottom-3 left-1/2 -translate-x-1/2">
                     <CopiesPill quantity={line.quantity} />
                   </span>
+                  {/* Bottom left inside the card frame, in shares of the card so it stays inside the border at any size; the top right is the mana cost. */}
+                  {line.gameChanger && (
+                    <span className="pointer-events-none absolute bottom-[6.5%] left-[7%]">
+                      <GameChangerBadge />
+                    </span>
+                  )}
                   <span className="pointer-events-none absolute top-2 right-2 flex items-center gap-1">
                     {newKeys.has(key) && <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold text-on-accent">New</span>}
                     {needs && <span className="rounded-full border border-add-line bg-bg px-2 py-0.5 text-xs text-add-text">Need</span>}

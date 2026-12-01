@@ -34,6 +34,12 @@ export function ProxiesSection({ lines, proxies, onOpen }: Props) {
   const abort = useRef<AbortController | null>(null);
 
   const [saving, setSaving] = useState(false);
+  const [rules, setRules] = useState(proxies.memory.rules ?? "");
+  const [rulesMessage, setRulesMessage] = useState<string | null>(null);
+  const [lesson, setLesson] = useState("");
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+  const syncedRules = useRef(proxies.memory.rules ?? "");
   // The value the field was last synced to. A field that differs from it holds unsaved edits and is left alone.
   const synced = useRef({ params: proxies.lore.mjParams ?? "" });
 
@@ -44,6 +50,27 @@ export function ProxiesSection({ lines, proxies, onOpen }: Props) {
     setParams((current) => (current === synced.current.params ? incoming.params : current));
     synced.current = incoming;
   }, [proxies.lore.mjParams]);
+
+  // Same rule as the parameters field: follow the saved rules unless the field holds unsaved edits.
+  useEffect(() => {
+    const incoming = proxies.memory.rules ?? "";
+    setRules((current) => (current === syncedRules.current ? incoming : current));
+    syncedRules.current = incoming;
+  }, [proxies.memory.rules]);
+
+  const rulesDirty = rules !== (proxies.memory.rules ?? "");
+
+  async function memoryCall(work: () => Promise<void>) {
+    setMemoryBusy(true);
+    setMemoryError(null);
+    try {
+      await work();
+    } catch (err) {
+      setMemoryError(err instanceof ApiError ? err.message : "Could not save.");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
 
   const byCard = new Map(proxies.treatments.map((t) => [t.cardId, t]));
   const dirty = params !== (proxies.lore.mjParams ?? "");
@@ -111,7 +138,7 @@ export function ProxiesSection({ lines, proxies, onOpen }: Props) {
             onChange={(event) => setParams(event.target.value)}
             maxLength={200}
             aria-label="Midjourney parameters"
-            placeholder="--style raw --v 7"
+            placeholder="--style raw"
             className="min-h-9 w-full max-w-sm rounded-full border border-line bg-surface px-4 text-[13px] text-ink placeholder:text-muted focus:border-ink focus:outline-none [@media(pointer:coarse)]:min-h-11"
           />
           <button type="button" className={btn.primary} disabled={!proxies.loaded || !dirty || saving} onClick={save}>
@@ -120,6 +147,131 @@ export function ProxiesSection({ lines, proxies, onOpen }: Props) {
           {savedMessage && !dirty && <span className="text-sm text-muted">{savedMessage}</span>}
         </div>
       </div>
+
+      <section aria-label="Deck art memory" className="flex flex-col gap-4 rounded-3xl border border-line p-5">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-sm font-medium">What this deck remembers</h3>
+          <p className="text-xs text-muted">Sent with every prompt for this deck, so fixes and decisions stick instead of being repeated.</p>
+        </div>
+        <div className="flex flex-col gap-2">
+          <label htmlFor="deck-art-rules" className="text-sm text-muted">
+            Standing rules, one per line
+          </label>
+          <textarea
+            id="deck-art-rules"
+            value={rules}
+            onChange={(event) => setRules(event.target.value)}
+            maxLength={12000}
+            rows={8}
+            placeholder={"Never add --v.\nLands use --ar 5:7.\nFilm characters keep their film look."}
+            className="w-full rounded-2xl border border-line bg-surface px-4 py-3 text-[13px] leading-relaxed text-ink placeholder:text-muted focus:border-ink focus:outline-none"
+          />
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              className={btn.primary}
+              disabled={!proxies.loaded || !rulesDirty || memoryBusy}
+              onClick={() =>
+                void memoryCall(async () => {
+                  await proxies.saveRules(rules);
+                  setRulesMessage("Saved");
+                })
+              }
+            >
+              Save rules
+            </button>
+            {rulesMessage && !rulesDirty && <span className="text-sm text-muted">{rulesMessage}</span>}
+          </div>
+        </div>
+        <div className="flex flex-col gap-2">
+          <span className="text-sm text-muted">Lessons from earlier renders</span>
+          {proxies.memory.lessons.length > 0 ? (
+            <ul className="flex flex-col divide-y divide-line rounded-2xl border border-line">
+              {proxies.memory.lessons.map((item) => (
+                <li key={item.id} className="flex items-start justify-between gap-3 px-4 py-2.5 text-[13px]">
+                  <span className="min-w-0">{item.lesson}</span>
+                  <button
+                    type="button"
+                    className={btn.quiet}
+                    disabled={memoryBusy}
+                    aria-label={`Remove lesson: ${item.lesson}`}
+                    onClick={() => void memoryCall(() => proxies.deleteLesson(item.id))}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-muted">None yet. After a refine that fixes a render, the card panel offers to save the fix here.</p>
+          )}
+          <div className="flex gap-2.5">
+            <input
+              value={lesson}
+              onChange={(event) => setLesson(event.target.value)}
+              maxLength={400}
+              aria-label="New lesson"
+              placeholder="Negation draws the thing: put removed items in --no"
+              className="min-h-9 w-full rounded-full border border-line bg-surface px-4 text-[13px] text-ink placeholder:text-muted focus:border-ink focus:outline-none [@media(pointer:coarse)]:min-h-11"
+            />
+            <button
+              type="button"
+              className={btn.secondary}
+              disabled={!proxies.loaded || memoryBusy || !lesson.trim()}
+              onClick={() =>
+                void memoryCall(async () => {
+                  await proxies.addLesson(lesson.trim());
+                  setLesson("");
+                })
+              }
+            >
+              Add lesson
+            </button>
+          </div>
+        </div>
+        {proxies.memory.recurringReasons.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <span className="text-sm text-muted">Reasons that keep coming back when you turn results down</span>
+            <ul className="flex flex-wrap gap-2">
+              {proxies.memory.recurringReasons.map((reason) => (
+                <li key={reason}>
+                  <button type="button" className={btn.secondary} onClick={() => setLesson(`${reason}: `)} title="Start a lesson from this reason">
+                    {reason} → lesson
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <div className="flex flex-col gap-2">
+          <span className="text-sm text-muted">Character library (locked designs, reused on every card that shows them)</span>
+          {proxies.memory.characters.length > 0 ? (
+            <ul className="flex flex-col divide-y divide-line rounded-2xl border border-line">
+              {proxies.memory.characters.map((character) => (
+                <li key={character.id} className="flex items-start justify-between gap-3 px-4 py-2.5 text-[13px]">
+                  <span className="min-w-0">
+                    <span className="font-medium">{character.name}</span>
+                    {character.race && <span className="ml-2 text-muted">{character.race}</span>}
+                    <span className="line-clamp-2 text-muted">{character.design}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className={btn.quiet}
+                    disabled={memoryBusy}
+                    aria-label={`Remove ${character.name} from the library`}
+                    onClick={() => void memoryCall(() => proxies.deleteCharacter(character.id))}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-muted">Empty. In a card&rsquo;s panel, &ldquo;Save to character library&rdquo; locks the look of the character it shows.</p>
+          )}
+        </div>
+        {memoryError && <p className="text-sm text-danger">{memoryError}</p>}
+      </section>
 
       <div className="flex flex-wrap items-center gap-2.5">
         <select value={mode} onChange={(event) => setMode(event.target.value as ProxyMode)} aria-label="Mode for the selected cards" className="min-h-9 rounded-full border border-line bg-surface px-4 text-[13px] text-ink">
@@ -157,6 +309,7 @@ export function ProxiesSection({ lines, proxies, onOpen }: Props) {
                 {treatment?.current?.nickname && <span className="ml-2 text-muted">→ {treatment.current.nickname}</span>}
               </button>
               {failure && <span className="truncate text-xs text-danger" title={failure}>{failure}</span>}
+              {treatment?.confirmed && <span className="shrink-0 font-mono text-xs text-add-text">approved</span>}
               <span className="shrink-0 font-mono text-xs text-muted">{treatment ? (treatment.mode === "NICKNAME" ? "nickname" : "reskin") : "none"}</span>
             </li>
           );

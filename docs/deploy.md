@@ -30,8 +30,8 @@ Two ways to run it:
    SPRING_MAIL_PASSWORD=...
    EREGION_MAIL_FROM=Eregion <no-reply@eregion.example>
    EREGION_MODERATION_EMAIL=you@example.com   # every deck report is sent here
-   # EREGION_ASSISTANT_ENABLED=true  # art prompt and lore assistant: off at launch, needs a funded
-   # EREGION_LLM_API_KEY=...         # DeepSeek key and one real test before turning on
+   # EREGION_ASSISTANT_ENABLED stays off when deployed: the art prompt and lore assistant runs
+   # Claude Code on a personal Claude subscription, for local single-user use only
    ```
 
    The database password is read when the database volume is first created. Set it before the first start, or
@@ -188,7 +188,8 @@ password, `EREGION_MAIL_FROM=Eregion <the-site@gmail.com>`.
    reset, import a list, save two versions, compare them, publish, open the public page signed out.
 
 Vercel's free plan is for non-commercial use: keep `donateUrl` in `frontend/src/lib/site.ts` empty while on it.
-Custom art uploads are capped at 4 MB because Vercel passes on at most 4.5 MB per request.
+Custom art uploads are capped at 10 MB, but Vercel passes on at most 4.5 MB per request: on Vercel, art between 4.5 and
+10 MB is refused before it reaches the API.
 
 ### 5. Backups
 

@@ -84,11 +84,15 @@ public class BulkCatalogSyncService {
 		int[] seen = { 0 };
 		int[] added = { 0 };
 		int[] skipped = { 0 };
+		java.util.List<String> backFaces = new java.util.ArrayList<>();
 		scryfall.streamBulkData(uri, card -> {
 			if (card.id() == null || card.name() == null || ScryfallMapper.isArtSeries(card)) {
 				return;
 			}
 			seen[0]++;
+			if (ScryfallMapper.hasBackFace(card)) {
+				backFaces.add(card.name());
+			}
 			try {
 				added[0] += cards.insertIfMissing(ScryfallMapper.toCard(card));
 			}
@@ -101,9 +105,11 @@ public class BulkCatalogSyncService {
 		if (seen[0] < MIN_PLAUSIBLE) {
 			throw new IllegalStateException("Only " + seen[0] + " cards came back from the bulk download, not recording this as a successful run");
 		}
+		// New cards were stored with the flag already; this reaches the ones the catalog had before it existed.
+		int marked = cards.markBackFaces(backFaces);
 		syncState.recordRun(JOB);
-		log.info("Bulk catalog sync: {} cards seen, {} new cards added, {} already stored under another name, in {} s", seen[0], added[0], skipped[0],
-				Duration.between(start, Instant.now()).toSeconds());
+		log.info("Bulk catalog sync: {} cards seen, {} new cards added, {} already stored under another name, {} marked double-faced, in {} s", seen[0],
+				added[0], skipped[0], marked, Duration.between(start, Instant.now()).toSeconds());
 		return seen[0];
 	}
 }

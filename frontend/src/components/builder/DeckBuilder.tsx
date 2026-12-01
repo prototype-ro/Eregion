@@ -20,6 +20,7 @@ import { btn, tag } from "@/lib/ui";
 import type { Board, Card, DeckCardLine, DeckDetail, Branch, CustomPrinting, Printing, Timeline, VersionDetail, Visibility } from "@/lib/types";
 import { CardList } from "./CardList";
 import { ProxyPanel } from "./ProxyPanel";
+import { ProxiesSection } from "./ProxiesSection";
 import { LoreDialog } from "./LoreDialog";
 import { useProxies } from "@/lib/useProxies";
 import { useFeatures } from "@/lib/features";
@@ -97,6 +98,8 @@ function lineFromCard(card: Card, board: Board, quantity = 1): DeckCardLine {
     imageSmall: card.imageSmall,
     imageNormal: card.imageNormal,
     imageArtCrop: card.imageArtCrop,
+    hasBackFace: card.hasBackFace ?? false,
+    gameChanger: card.gameChanger ?? false,
     printingId: card.scryfallId,
     customPrintingId: null,
     setCode: card.setCode,
@@ -1347,6 +1350,8 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
           declaredBracket={declaredBracket}
         />
       </div>
+
+      {assistant && <ProxiesSection lines={withOwned} proxies={proxies} onOpen={setProxyCardId} />}
 
       <CommandDock
         shown={dockVisible}

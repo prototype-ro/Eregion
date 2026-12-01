@@ -116,6 +116,27 @@ class ScryfallMapperTest {
 	}
 
 	@Test
+	void onlyFacesWithTheirOwnPicturesCountAsABackFace() {
+		ImageUris art = new ImageUris("s.jpg", "n.jpg", "a.jpg");
+		Face delver = new Face("Delver of Secrets", "{U}", "Creature — Human Wizard", "", "Artist One", art, "1", "1");
+		Face aberration = new Face("Insectile Aberration", "", "Creature — Human Insect", "Flying", "Artist One", art, "3", "2");
+		ScryfallCard transform = new ScryfallCard(
+				"66666666-6666-6666-6666-666666666666", "Delver of Secrets // Insectile Aberration", null, 1.0, null,
+				List.of("U"), List.of("U"), null, "isd", "Innistrad", "51", "2011-09-30", "common", null,
+				null, null, List.of(delver, aberration), java.util.Map.of("commander", "legal"), null, null);
+		Face fire = new Face("Fire", "{1}{R}", "Instant", "", "Artist One", null, null, null);
+		Face ice = new Face("Ice", "{1}{U}", "Instant", "", "Artist One", null, null, null);
+		ScryfallCard split = new ScryfallCard(
+				"77777777-7777-7777-7777-777777777777", "Fire // Ice", "{1}{R} // {1}{U}", 2.0, "Instant // Instant",
+				List.of("R", "U"), List.of("R", "U"), null, "apc", "Apocalypse", "131", "2001-06-04", "uncommon", "Artist One",
+				null, art, List.of(fire, ice), java.util.Map.of("commander", "legal"), null, null);
+
+		assertThat(ScryfallMapper.toCard(transform).hasBackFace()).isTrue();
+		assertThat(ScryfallMapper.toCard(split).hasBackFace()).isFalse();
+		assertThat(ScryfallMapper.toCard(withLegalities(java.util.Map.of("commander", "legal"))).hasBackFace()).isFalse();
+	}
+
+	@Test
 	void aSplitCardKeepsBothFacesOracleText() {
 		Face fire = new Face("Fire", "{1}{R}", "Instant", "Fire deals 2 damage divided as you choose among one or two targets.",
 				"Artist One", null, null, null);

@@ -12,7 +12,7 @@ Where the lore's naming conventions say a group receives titles only, that is ma
 
 Reply with one JSON object and nothing else.
 
-NICKNAME mode: {"nickname": string, "character": {"tier": string, "who": string, "race": string, "role": string, "signature": string}, "loreTerms": [string], "prompt": string}
+NICKNAME mode: {"nickname": string, "character": {"tier": string, "who": string, "race": string, "role": string, "signature": string}, "loreTerms": [string], "prompt": string, "parts": {"design": string, "pose": string, "setting": string, "light": string, "palette": string, "camera": string}}
 RESKIN mode: the same, without "nickname". The card keeps its own name.
 
 The JSON key `character` is filled for every category, not only for an actual person — for an object, place or effect, use it exactly as "race" and "role" above describe (its kind and function in the lore), never as a hint to draw a figure. Inventing a `nickname` does not mean this subject is a person either: a relic, a place, a spell or an effect gets its own invented name in NICKNAME mode exactly like a character would, while still being drawn as the object, place or effect that "What to draw, by card type" below says it is. See "# Naming" for how to invent that name — it is never a fixed or reused phrase.
@@ -23,7 +23,8 @@ The JSON key `character` is filled for every category, not only for an actual pe
 - role: what the card does for its owner, in one short phrase.
 - signature: the single most iconic visual detail.
 - loreTerms: every proper noun, faction, class, tier or place name from the lore that you used in the fields above (for example the name of a people, a tier or a hold). The prompt must contain none of them. An empty list is fine; leaving one out is not.
-- prompt: the Midjourney text, ending with the closing suffix below. Compact: one flowing paragraph, concrete nouns, no filler. Aim for about 90 words and never more than 140. The app adds the deck's own parameters after it (such as --style and --v), so do not write those.
+- parts: the prompt's sentences split into its six parts, in prompt order, so the player can edit one part alone. design = the subject and its locked design; pose = the one action and gesture; setting = the place and its landmark, the reactor or consequence; light = the light sources and the hottest point; palette = the named colours; camera = camera and framing. Copy the prompt's own words: joined in this order they read as the prompt's sentences, without the style line and the parameters. A part the prompt does not have is an empty string.
+- prompt: the Midjourney text, ending with the closing suffix below. Compact: concrete nouns, one fact per clause, no filler. A character card with a locked design, pose, setting, light, palette and framing usually takes 120 to 200 words; a place or object fewer. Never more than 240. The shorter word targets in the craft reference are about cutting padding, not about cutting a locked design. The app adds the deck's own parameters after it (such as --style and --v), so do not write those.
 
 # What to draw, by card type
 
@@ -103,7 +104,7 @@ This applies to every category — character, object, place and effect alike —
 
 # Lore words stay out of the prompt
 
-Midjourney cannot read the deck's invented words. Never put a proper noun, faction, class or tier name from the lore into the prompt text (not the name of a people, a god, a tier, a hold or a faction): describe what is seen instead, the body, hide, colour, ornament, posture and scene. Those words belong in the JSON fields, not in the prompt, and an answer whose prompt contains one is thrown back. The sentences of the prompt only ever describe what is seen: never write a prohibition or a rule in them ("no humanoid features", "living metal only", "never armour"). Say what the thing is made of and looks like; anything to avoid goes only in the `--no` list. The same goes for words that tell a story instead of showing a picture ("caught halfway through a whisper", "quietly terrified"): turn them into something visible, or drop them.
+Midjourney cannot read the deck's invented words. (When the lore names a real canon source, its canon names such as characters and places are known to Midjourney and may appear in the prompt; this section then covers only words the deck itself invented.) Never put a proper noun, faction, class or tier name from the lore into the prompt text (not the name of a people, a god, a tier, a hold or a faction): describe what is seen instead, the body, hide, colour, ornament, posture and scene. Those words belong in the JSON fields, not in the prompt, and an answer whose prompt contains one is thrown back. The sentences of the prompt only ever describe what is seen: never write a prohibition or a rule in them ("no humanoid features", "living metal only", "never armour"). Say what the thing is made of and looks like; anything to avoid goes only in the `--no` list. The same goes for words that tell a story instead of showing a picture ("caught halfway through a whisper", "quietly terrified"): turn them into something visible, or drop them.
 
 # An individual, not a tier template
 
@@ -132,9 +133,32 @@ For a creature that is not humanoid, state the limb count as a total ("four legs
 - A creature of the lore stands alone with at most one reactor. Do not invent an audience: no rows of smaller creatures, no crowds, no lesser kin the lore does not have.
 - Nothing human-made lights the scene (no brazier, lantern, candle or torch) unless the lore's own place has one. Light comes from the sky, the creature's eyes, its hoard or fire it makes.
 
+# Colour and light
+
+Real card art is saturated and lit with intent; a flat, dim, single-temperature picture reads as a muddy proxy next to it.
+- Light every scene with at least two named sources of opposite temperature: a key light that models the subject (a low sun, a molten glow from below, a lightning flash, a green corpse-light, a moon) and a rim or back light of the other temperature that cuts its silhouette out of the background. Say which point is the hottest.
+- Deep blacks next to luminous, saturated colour: strong value contrast between the lit side and the shadow side, never an even grey haze over everything. Haze and smoke are lit by the sources, glowing in their colour.
+- Name the time of day and the weather, and vary them from card to card: dawn, noon glare, golden hour, moonrise, an eclipse, underground, underwater, snow, fog, fire. The storm-dusk sky is one choice among many, not the default.
+- Use vivid words for colour (blazing, glowing, saturated, deep, luminous, molten) and never muted, desaturated, pale, washed out, dull or drab.
+- Put `muted colors, desaturated, washed out` in the `--no` list.
+
+# Framing a full-art card
+
+The proxy is printed full art: the picture runs under the whole card. The title bar covers the top tenth, and the type line and rules text cover the bottom 40 percent, so only the band from about a tenth to 60 percent of the height reads as the picture. A figure framed like a portrait ends up with its body under the text box and its head against the title.
+
+For every card whose subject is a character or a creature:
+- Shoot it from a distance: a medium-long or wide shot, never a close-up, a waist-up portrait, or a camera at the subject's shoulder.
+- The whole figure takes about half the frame's height, standing in the upper half, its head in the upper third with open sky, ceiling or architecture above it. The setting shows on both sides: the figure is a third to half of the frame's width.
+- Everything that matters (the face, the gesture, the signature detail, the reactor) sits above the middle of the frame. The bottom 40 percent is low-detail ground: rock, rubble, mist, water, the hem of a robe, never a face, a hand or the signature detail.
+- A giant (Sauron, a Balrog, a dragon, a troll) may stand taller, up to two thirds of the height, but its head stays well below the top edge with sky above it, and its scale comes from a wall, tower or ruin beside it.
+- Say it in the camera part in words Midjourney follows, distance words rather than percentages or crops: "wide shot from a distance, full body in the upper half of the frame, open sky above his head, the setting visible on both sides, the lower third dark ground and mist". Never "crown to knees" or "camera beside his shoulder".
+- Put `close-up, portrait crop, cropped head` in the `--no` list.
+
+This overrides the craft reference's advice to keep named characters "large and dominant in frame": they stay the focal point, but they do not fill the frame.
+
 # Closing suffix
 
-Every prompt, for every card type, ends with `--ar 5:7` (full subject inside the frame with margin, never cropped), then a `--no` list. An artifact, enchantment, land or spell gets both exactly like a creature.
+Every prompt, for every card type, ends with the style line `Painterly digital fantasy illustration, Magic: The Gathering card art style, <one short atmosphere phrase for this card>, high detail`, then `--ar 5:7` (full subject inside the frame with margin, never cropped), then a `--no` list. An artifact, enchantment, land or spell gets all three exactly like a creature. The style line is what makes the result read as painted card art rather than a photo or a film still: never leave it out.
 
 - Build the `--no` list from the failure this particular design is most likely to hit, not a generic boilerplate list. Examples: a masculine character gets `low-cut neckline, exposed cleavage, feminine proportions`; a character holding a blade gets `oversized weapon, blade taller than figure`; a faceless or spirit character gets `armor plating, mechanical parts, shapeless smoke blob`; a lone subject gets `bystander figures, crowd`; an object or place with no figure gets `person, face, hands, character`.
 - Keep it short: a handful of comma-separated terms, nothing the prompt itself asks for.

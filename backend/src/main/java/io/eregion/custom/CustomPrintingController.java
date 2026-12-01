@@ -36,7 +36,7 @@ import io.eregion.custom.CustomPrintingRepository.Image;
 @RequestMapping("/api")
 public class CustomPrintingController {
 
-	static final int MAX_BYTES = 4 * 1024 * 1024;
+	static final int MAX_BYTES = 10 * 1024 * 1024;
 	static final int MAX_PER_USER = 300;
 	static final int MAX_LABEL = 60;
 	/**
@@ -51,7 +51,7 @@ public class CustomPrintingController {
 	private final CardRepository cards;
 	private final RateLimits limits;
 	private final ArtStorage storage;
-	/** All of one player's images together, so many large files cannot fill the database. */
+	/** All of one player's images together, so many large files cannot fill the database. Zero: no limit per player. */
 	private final long maxPerUserBytes;
 	/** All art on the site. Uploads pause when it is reached, so a wave of sign-ups cannot fill the disk. */
 	private final long maxSiteBytes;
@@ -88,7 +88,7 @@ public class CustomPrintingController {
 			throw ApiException.badRequest("Choose an image file");
 		}
 		if (file.getSize() > MAX_BYTES) {
-			throw ApiException.badRequest("Images can be at most 4 MB");
+			throw ApiException.badRequest("Images can be at most 10 MB");
 		}
 		byte[] data = file.getBytes();
 		String type = ImageSniffer.contentType(data).orElseThrow(() -> ApiException.badRequest("Only PNG, JPEG and WebP images are accepted"));
@@ -99,7 +99,7 @@ public class CustomPrintingController {
 		if (size[0] < 1 || size[1] < 1 || size[0] > MAX_SIDE || size[1] > MAX_SIDE || (long) size[0] * size[1] > MAX_PIXELS) {
 			throw ApiException.badRequest("Images can be at most " + MAX_SIDE + " pixels on a side and 25 megapixels. This one is " + size[0] + " x " + size[1]);
 		}
-		if (repository.totalBytes(userId) + data.length > maxPerUserBytes) {
+		if (maxPerUserBytes > 0 && repository.totalBytes(userId) + data.length > maxPerUserBytes) {
 			throw ApiException.conflict("Your custom art takes up the " + maxPerUserBytes / (1024 * 1024) + " MB you can use. Delete some first");
 		}
 		long site = repository.siteBytes();

@@ -753,7 +753,9 @@ public class DeckRepository {
 	public List<DeckCardLine> versionLines(UUID versionId, UUID userId) {
 		return jdbc.sql("""
 				SELECT c.id AS card_id, c.name, c.mana_cost, c.mana_value, c.primary_type, c.type_line, c.colors, c.color_identity,
-				       c.oracle_text, c.commander_legality,
+				       c.oracle_text, c.commander_legality, c.has_back_face,
+				       """ + io.eregion.analysis.BracketFlags.gameChangerSql("c.name") + """
+				        AS game_changer,
 				       COALESCE(p.rarity, c.rarity) AS rarity,
 				       CASE WHEN cp.id IS NOT NULL THEN 'Custom art' ELSE COALESCE(p.artist, c.artist) END AS artist,
 				       CASE WHEN cp.id IS NOT NULL THEN '/api/custom-printings/' || cp.id || '/image'
@@ -899,6 +901,8 @@ public class DeckRepository {
 				tags,
 				rs.getString("role"),
 				rs.getString("role_source"),
-				io.eregion.card.FunctionalTagSql.secondary(rs));
+				io.eregion.card.FunctionalTagSql.secondary(rs),
+				rs.getBoolean("has_back_face"),
+				rs.getBoolean("game_changer"));
 	}
 }

@@ -65,7 +65,7 @@ class CustomPrintingControllerTest extends PostgresTest {
 		return new Card(
 				UUID.randomUUID(), UUID.randomUUID(), name, "{1}{G}", 2.0, "Creature — Bear", "Creature",
 				"G", "G", "", "2", "2", "set", "Test Set", "1", "common", "Test Artist", null, "", "", "",
-				"legal", null, null, List.of());
+				"legal", null, null, List.of(), false, false);
 	}
 
 	private static Jwt jwtFor(UUID userId) {

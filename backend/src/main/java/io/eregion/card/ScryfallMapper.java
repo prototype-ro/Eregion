@@ -66,7 +66,20 @@ public final class ScryfallMapper {
 				commanderLegality(source),
 				null,
 				null,
-				List.of());
+				List.of(),
+				hasBackFace(source),
+				// Not Scryfall's to say here: the catalog reads it from the synced list when the card is loaded.
+				false);
+	}
+
+	/**
+	 * Whether the card's second face is a picture of its own, which Scryfall shows by giving each face its own images
+	 * (transform, modal double-faced and reversible cards). A split or adventure card has faces too, but both halves
+	 * are printed on the one picture, so its faces carry no images.
+	 */
+	public static boolean hasBackFace(ScryfallCard source) {
+		List<Face> faces = source.card_faces();
+		return faces != null && faces.size() > 1 && faces.get(0).image_uris() != null && faces.get(1).image_uris() != null;
 	}
 
 	/**

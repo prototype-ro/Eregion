@@ -10,6 +10,16 @@ import type { LoreVerdict, ProxyChatTurn, ProxyGeneration, ProxyMode } from "@/l
 import { useLore } from "@/lib/useLore";
 import { tierOptions } from "@/lib/proxyTiers";
 import { btn } from "@/lib/ui";
+import type { ProxyPitches } from "@/lib/types";
+import { CharacterPicker, raceFor } from "./proxy/CharacterPicker";
+import { characterForRequest } from "@/lib/lotrCharacters";
+import { PalettePicker } from "./proxy/PalettePicker";
+import { PitchPicker } from "./proxy/PitchPicker";
+import { PromptParts } from "./proxy/PromptParts";
+import { RenderFeedback } from "./proxy/RenderFeedback";
+
+/** One-click reasons for turning a result down. They go into the card's thread, so the next try knows what to avoid. */
+const REASONS = ["Too generic", "Not dark enough", "Too film-like", "Wrong character", "Bad composition"];
 
 type Proxies = ReturnType<typeof useProxies>;
 
@@ -44,6 +54,20 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
   const treatment = proxies.treatments.find((t) => t.cardId === cardId) ?? null;
   const [mode, setMode] = useState<ProxyMode>(treatment?.mode ?? "NICKNAME");
   const [instruction, setInstruction] = useState("");
+  /** What the player wants this card to show ("a dark Thranduil"). Sent with Generate and Generate again, not with a refine. */
+  const [premise, setPremise] = useState("");
+  const [race, setRace] = useState("");
+  const [character, setCharacter] = useState("");
+  const [palette, setPalette] = useState<string[]>([]);
+  const [background, setBackground] = useState("");
+  const [pitches, setPitches] = useState<ProxyPitches | null>(null);
+  const [pitchBusy, setPitchBusy] = useState(false);
+  const [reasonOpen, setReasonOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [partsOpen, setPartsOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryName, setLibraryName] = useState("");
+  const [libraryDesign, setLibraryDesign] = useState("");
   const [ignoreType, setIgnoreType] = useState(false);
   const [ignoreRulesText, setIgnoreRulesText] = useState(false);
   const [loreOnly, setLoreOnly] = useState(false);
@@ -57,6 +81,9 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
   const [chatInput, setChatInput] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  /** The last refine instruction that produced a new result, offered as a lesson for the whole deck. */
+  const [lessonDraft, setLessonDraft] = useState<string | null>(null);
+  const [lessonBusy, setLessonBusy] = useState(false);
   const current = treatment?.current ?? null;
   const touchedMode = useRef(false);
   const lore = useLore(deckId);
@@ -79,12 +106,42 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
     };
   }, [cardId, treatment?.currentGenerationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function run(refine: boolean) {
+  /** What the player asked the card to show: premise, character and race, and maybe a picked pitch. */
+  function direction(concept?: string) {
+    return {
+      premise: premise.trim() || undefined,
+      character: character ? characterForRequest(character) : undefined,
+      race: raceFor(race, character, proxies.memory.characters),
+      concept,
+      palette,
+      background: background || undefined,
+    };
+  }
+
+  async function run(refine: boolean, extra: { reason?: string; concept?: string } = {}) {
     setBusy(true);
     setError(null);
     try {
-      await proxies.generate(cardId, mode, refine ? instruction : undefined, ignoreType, ignoreRulesText, loreOnly, tier, ignoreLore);
-      if (refine) setInstruction("");
+      await proxies.generate(
+        cardId,
+        mode,
+        refine ? instruction : undefined,
+        ignoreType,
+        ignoreRulesText,
+        loreOnly,
+        tier,
+        ignoreLore,
+        undefined,
+        refine ? undefined : direction(extra.concept),
+        extra.reason,
+      );
+      if (refine) {
+        setLessonDraft(instruction.trim());
+        setInstruction("");
+      }
+      if (extra.concept) setPitches(null);
+      setReasonOpen(false);
+      setReason("");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not generate. Try again.");
     } finally {
@@ -129,6 +186,65 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
     }
   }
 
+  async function suggestPitches() {
+    setPitchBusy(true);
+    setError(null);
+    try {
+      setPitches(await proxies.pitches(cardId, mode, { ignoreType, ignoreRulesText, loreOnly, ignoreLore, tier, direction: direction() }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not get pitches. Try again.");
+    } finally {
+      setPitchBusy(false);
+    }
+  }
+
+  function openLibrary() {
+    setLibraryName(character || current?.nickname?.split(",")[0]?.trim() || cardName);
+    setLibraryDesign(current?.parts?.design || current?.prompt || "");
+    setLibraryOpen(true);
+  }
+
+  async function saveToLibrary() {
+    setBusy(true);
+    try {
+      await proxies.saveCharacter(libraryName.trim(), raceFor(race, character, proxies.memory.characters) ?? null, libraryDesign.trim());
+      onNotify(`${libraryName.trim()} saved to the character library. Every card that shows them reuses this design.`);
+      setLibraryOpen(false);
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : "Could not save the character.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function approve() {
+    if (!treatment) return;
+    setBusy(true);
+    try {
+      const next = await proxies.confirm(cardId, !treatment.confirmed);
+      onNotify(next.confirmed ? "Design approved. The deck's other cards will reuse it." : "Approval taken back.");
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : "Could not save the approval.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveLesson() {
+    const text = lessonDraft?.trim();
+    if (!text) return;
+    setLessonBusy(true);
+    try {
+      await proxies.addLesson(text);
+      setLessonDraft(null);
+      onNotify("Lesson saved for the whole deck.");
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : "Could not save the lesson.");
+    } finally {
+      setLessonBusy(false);
+    }
+  }
+
   async function copy() {
     if (!current) return;
     try {
@@ -160,7 +276,7 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
       <h2 className="font-display text-[44px] leading-none">{current?.nickname ?? cardName}</h2>
       {current?.nickname && <p className="-mt-3 text-sm text-muted">Proxy for {cardName}</p>}
       <p className="text-xs text-muted">
-        Your instructions, the deck&rsquo;s lore and this card&rsquo;s details are sent to DeepSeek to write the prompt.
+        Your instructions, the deck&rsquo;s lore and this card&rsquo;s details are sent to Anthropic (Claude) to write the prompt.
         Do not include personal information. <a href="/privacy" className="underline underline-offset-2">Privacy</a>
       </p>
 
@@ -270,6 +386,43 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
         </div>
       </div>
 
+      <CharacterPicker
+        race={race}
+        character={character}
+        library={proxies.memory.characters}
+        onChange={(nextRace, nextCharacter) => {
+          setRace(nextRace);
+          setCharacter(nextCharacter);
+        }}
+      />
+
+      <PalettePicker
+        palette={palette}
+        background={background}
+        onChange={(nextPalette, nextBackground) => {
+          setPalette(nextPalette);
+          setBackground(nextBackground);
+        }}
+      />
+
+      <label className="flex flex-col gap-1.5 text-sm">
+        <span className="text-muted">Premise (optional)</span>
+        <input
+          value={premise}
+          onChange={(event) => setPremise(event.target.value)}
+          maxLength={1000}
+          placeholder="What should this card show? e.g. a dark Thranduil"
+          aria-label="Premise"
+          className="min-h-9 w-full rounded-full border border-line bg-surface px-4 text-[13px] text-ink placeholder:text-muted focus:border-ink focus:outline-none [@media(pointer:coarse)]:min-h-11"
+        />
+        <span className="text-xs text-muted">
+          Used by Suggest pitches, Generate and Generate again, with the character and colours above. The card&rsquo;s effect, the deck&rsquo;s rules and style still
+          apply.
+        </span>
+      </label>
+
+      {pitches && <PitchPicker key={pitches.pitches.join("|")} pitches={pitches} busy={busy} onPick={(pitch) => void run(false, { concept: pitch })} onClose={() => setPitches(null)} />}
+
       {current ? (
         <div className="flex flex-col gap-3">
           <p className="text-sm text-muted">
@@ -277,14 +430,151 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
             {current.character.who}
           </p>
           <p className="whitespace-pre-wrap rounded-3xl border border-line bg-surface px-5 py-4 text-[15px] leading-relaxed">{fullPrompt(current.prompt, proxies.lore.mjParams)}</p>
-          <div className="flex gap-2.5">
+          {current.parts && (
+            <button type="button" className="self-start text-xs text-muted underline hover:text-ink" onClick={() => setPartsOpen((open) => !open)}>
+              {partsOpen ? "Hide the parts" : "Edit in parts"}
+            </button>
+          )}
+          {partsOpen && current.parts && (
+            <PromptParts
+              key={current.id}
+              parts={current.parts}
+              busy={busy}
+              onSave={async (parts) => {
+                setBusy(true);
+                try {
+                  await proxies.editParts(cardId, parts);
+                  onNotify("Edit saved as the current prompt.");
+                } catch (err) {
+                  onNotify(err instanceof ApiError ? err.message : "Could not save the edit.");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              onRewrite={async (part, text) => {
+                setBusy(true);
+                try {
+                  await proxies.rewritePart(cardId, part, text);
+                } catch (err) {
+                  onNotify(err instanceof ApiError ? err.message : "Could not rewrite that part.");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          )}
+          <div className="flex flex-wrap gap-2.5">
             <button type="button" className={btn.primary} onClick={copy}>
               Copy prompt
             </button>
-            <button type="button" className={btn.secondary} disabled={busy} onClick={() => run(false)}>
+            <button type="button" className={btn.secondary} disabled={busy} onClick={() => setReasonOpen((open) => !open)}>
               {busy ? "Working…" : "Generate again"}
             </button>
+            <button type="button" className={btn.secondary} disabled={busy || pitchBusy} onClick={() => void suggestPitches()}>
+              {pitchBusy ? "Thinking…" : "Suggest pitches"}
+            </button>
+            <button
+              type="button"
+              aria-pressed={treatment?.confirmed ?? false}
+              className={treatment?.confirmed ? btn.primary : btn.secondary}
+              disabled={busy}
+              onClick={() => void approve()}
+              title="Approve this prompt once the render works. The deck's other cards will reuse this design when the same subject appears."
+            >
+              {treatment?.confirmed ? "Approved" : "Approve design"}
+            </button>
+            <button type="button" className={btn.quiet} disabled={busy} onClick={openLibrary} title="Lock this character's design for every card that shows them">
+              Save to character library
+            </button>
           </div>
+          {reasonOpen && (
+            <div className="flex flex-col gap-2.5 rounded-3xl border border-line bg-surface p-4">
+              <p className="text-sm">What was wrong with this one? The next try will avoid it.</p>
+              <div className="flex flex-wrap gap-2">
+                {REASONS.map((label) => (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-pressed={reason === label}
+                    className={reason === label ? btn.primary : btn.secondary}
+                    onClick={() => setReason(reason === label ? "" : label)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <input
+                value={REASONS.includes(reason) ? "" : reason}
+                onChange={(event) => setReason(event.target.value)}
+                maxLength={600}
+                placeholder="Or say it in your own words"
+                aria-label="Reason"
+                className="min-h-9 w-full rounded-full border border-line bg-bg px-4 text-[13px] text-ink placeholder:text-muted focus:border-ink focus:outline-none"
+              />
+              <div className="flex gap-2.5">
+                <button type="button" className={btn.primary} disabled={busy} onClick={() => void run(false, { reason: reason.trim() || undefined })}>
+                  {busy ? "Working…" : "Generate again"}
+                </button>
+                <button type="button" className={btn.quiet} onClick={() => setReasonOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          {libraryOpen && (
+            <div className="flex flex-col gap-2.5 rounded-3xl border border-line bg-surface p-4">
+              <p className="text-sm">Lock this character&rsquo;s look. Every card that shows them will reuse this design word for word.</p>
+              <input
+                value={libraryName}
+                onChange={(event) => setLibraryName(event.target.value)}
+                maxLength={120}
+                aria-label="Character name"
+                className="min-h-9 w-full rounded-full border border-line bg-bg px-4 text-[13px] text-ink focus:border-ink focus:outline-none"
+              />
+              <textarea
+                value={libraryDesign}
+                onChange={(event) => setLibraryDesign(event.target.value)}
+                maxLength={4000}
+                rows={5}
+                aria-label="Locked design"
+                className="w-full rounded-2xl border border-line bg-bg px-4 py-3 text-[13px] leading-relaxed text-ink focus:border-ink focus:outline-none"
+              />
+              <div className="flex gap-2.5">
+                <button type="button" className={btn.primary} disabled={busy || !libraryName.trim() || !libraryDesign.trim()} onClick={() => void saveToLibrary()}>
+                  Save character
+                </button>
+                <button type="button" className={btn.quiet} onClick={() => setLibraryOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          <RenderFeedback
+            disabled={busy}
+            onJudge={(mediaType, data) => proxies.render(cardId, mediaType, data)}
+            onSaveLesson={(text) => proxies.addLesson(text)}
+          />
+          {lessonDraft !== null && (
+            <div className="flex flex-col gap-2 rounded-3xl border border-line bg-surface p-4">
+              <p className="text-sm">Did that fix work? Save it as a lesson and every later prompt for this deck will apply it.</p>
+              <div className="flex gap-2.5">
+                <input
+                  value={lessonDraft}
+                  onChange={(event) => setLessonDraft(event.target.value)}
+                  maxLength={400}
+                  aria-label="Lesson"
+                  placeholder="Too gigantic: state that he is human-sized"
+                  className="min-h-9 w-full rounded-full border border-line bg-bg px-4 text-[13px] text-ink placeholder:text-muted focus:border-ink focus:outline-none [@media(pointer:coarse)]:min-h-11"
+                />
+                <button type="button" className={btn.secondary} disabled={lessonBusy || !lessonDraft.trim()} onClick={() => void saveLesson()}>
+                  Save lesson
+                </button>
+                <button type="button" className={btn.quiet} onClick={() => setLessonDraft(null)}>
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
           {chatOpen ? (
             <div className="flex flex-col gap-2.5 rounded-3xl border border-line bg-surface p-4">
               <div className="flex items-center justify-between">
@@ -321,7 +611,7 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
                       void sendChat();
                     }
                   }}
-                  maxLength={2000}
+                  maxLength={8000}
                   placeholder="Ask about ideas before committing to a change…"
                   aria-label="Chat message"
                   className="min-h-9 w-full rounded-full border border-line bg-bg px-4 text-[13px] text-ink placeholder:text-muted focus:border-ink focus:outline-none [@media(pointer:coarse)]:min-h-11"
@@ -336,7 +626,7 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
               <input
                 value={instruction}
                 onChange={(event) => setInstruction(event.target.value)}
-                maxLength={1000}
+                maxLength={4000}
                 placeholder="Refine: make the armor darker"
                 aria-label="Refine instruction"
                 className="min-h-9 w-full rounded-full border border-line bg-surface px-4 text-[13px] text-ink placeholder:text-muted focus:border-ink focus:outline-none [@media(pointer:coarse)]:min-h-11"
@@ -351,9 +641,14 @@ function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props 
           )}
         </div>
       ) : (
-        <button type="button" className={btn.large.primary} disabled={busy} onClick={() => run(false)}>
-          {busy ? "Working…" : "Generate"}
-        </button>
+        <div className="flex flex-wrap gap-2.5">
+          <button type="button" className={btn.large.primary} disabled={busy} onClick={() => run(false)}>
+            {busy ? "Working…" : "Generate"}
+          </button>
+          <button type="button" className={btn.large.secondary} disabled={busy || pitchBusy} onClick={() => void suggestPitches()}>
+            {pitchBusy ? "Thinking…" : "Suggest pitches first"}
+          </button>
+        </div>
       )}
 
       <div className="flex items-center gap-2.5">

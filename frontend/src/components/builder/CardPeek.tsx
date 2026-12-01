@@ -1,10 +1,13 @@
 "use client";
 
-import Image from "next/image";
+import { useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { ManaCost, ManaText } from "@/components/Mana";
+import { backImage } from "@/lib/cardFace";
 import { formatPrice } from "@/lib/links";
 import type { DeckCardLine } from "@/lib/types";
+import { CardFaces, TurnOverButton } from "./CardFaces";
+import { GameChangerNote } from "./GameChangerBadge";
 
 interface Props {
   line: DeckCardLine | null;
@@ -25,17 +28,27 @@ const Fact = ({ label, children }: { label: string; children: React.ReactNode })
   </div>
 );
 
+/** The card in full, with Turn over under it when it has a back face. A new card starts face up. */
+function PeekPicture({ line }: { line: DeckCardLine }) {
+  const [flipped, setFlipped] = useState(false);
+  const back = line.imageNormal ? backImage(line.imageNormal, line.hasBackFace) : null;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="relative aspect-[488/680] overflow-hidden rounded-[18px] bg-surface">
+        {line.imageNormal && <CardFaces front={line.imageNormal} back={back} flipped={flipped} alt={`${line.name} card image`} sizes="320px" />}
+      </div>
+      {back && <TurnOverButton flipped={flipped} onTurn={() => setFlipped((turned) => !turned)} className="self-start" />}
+    </div>
+  );
+}
+
 /** The center peek: one card in full, with everything we know about it. */
 export function CardPeek({ line, showCollection, onClose, onChangePrinting, onMore }: Props) {
   return (
     <Dialog open={line !== null} onClose={onClose} label={line ? `${line.name} details` : "Card details"} size="md">
       {line && (
         <div className="grid gap-8 sm:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
-          <div className="relative aspect-[488/680] overflow-hidden rounded-[18px] bg-surface">
-            {line.imageNormal && (
-              <Image key={line.cardId} src={line.imageNormal} alt={`${line.name} card image`} fill sizes="320px" className="object-cover" />
-            )}
-          </div>
+          <PeekPicture key={`${line.cardId}|${line.imageNormal}`} line={line} />
 
           <div className="flex min-w-0 flex-col">
             <h2 className="font-display text-[44px] leading-none">{line.name}</h2>
@@ -47,6 +60,8 @@ export function CardPeek({ line, showCollection, onClose, onChangePrinting, onMo
                 </>
               )}
             </p>
+
+            {line.gameChanger && <GameChangerNote className="mt-3" />}
 
             {line.oracleText && (
               <div className="mt-5 flex flex-col gap-2.5 text-[15px] leading-relaxed">

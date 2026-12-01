@@ -5,6 +5,7 @@ import { copiesLabel, copiesSpoken } from "@/lib/copies";
 import { stdIcon } from "@/lib/ui";
 import { lineKey, type LineGroup } from "@/lib/groups";
 import type { DeckCardLine } from "@/lib/types";
+import { GameChangerBadge } from "./GameChangerBadge";
 
 export interface ViewProps {
   groups: LineGroup[];
@@ -94,6 +95,7 @@ function Row({ line, selected, isNew, checkCollection, readOnly, showRoles, onSe
         <span className="flex min-w-0 flex-col gap-1">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="min-w-0">{line.name}</span>
+            {line.gameChanger && <GameChangerBadge />}
             {isNew && <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs font-bold text-on-accent">New</span>}
             {needs && <span className="rounded-full border border-add-line px-2.5 py-0.5 text-xs text-add-text">Need</span>}
           </span>

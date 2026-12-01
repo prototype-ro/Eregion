@@ -98,17 +98,13 @@ public class ScryfallClient {
 
 	/** Name search, one card per name, alphabetical, capped at {@code max}. No matches is an empty list. */
 	public List<ScryfallCard> search(String scryfallQuery, int max) {
-		return search(scryfallQuery, "name", "asc", false, max);
-	}
-
-	private List<ScryfallCard> search(String scryfallQuery, String order, String dir, boolean prints, int max) {
 		throttle();
 		ScryfallList body = http.get()
 				.uri(uri -> uri.path("/cards/search")
 						.queryParam("q", scryfallQuery)
-						.queryParam("unique", prints ? "prints" : "cards")
-						.queryParam("order", order)
-						.queryParam("dir", dir)
+						.queryParam("unique", "cards")
+						.queryParam("order", "name")
+						.queryParam("dir", "asc")
 						.build())
 				.retrieve()
 				.onStatus(status -> status.value() == 404, (request, response) -> {
@@ -207,10 +203,53 @@ public class ScryfallClient {
 		return Optional.ofNullable(body).filter(card -> card.id() != null);
 	}
 
-	/** Every English paper printing of a card, newest first. */
+	/**
+	 * Every paper printing of a card, newest first, following Scryfall's pages (175 cards each) up to {@code max}. A printing comes
+	 * in English when one exists and otherwise in its only language, as on Scryfall's own site, so printings made only in another
+	 * language (the Hobbit's runic cards, Japanese-only alternate arts) are not lost.
+	 */
 	public List<ScryfallCard> printings(String exactName, int max) {
-		String safe = exactName.replace("\"", " ").trim();
-		return search("!\"" + safe + "\" game:paper lang:en", "released", "desc", true, max);
+		throttle();
+		ScryfallList first = http.get()
+				.uri(uri -> uri.path("/cards/search")
+						.queryParam("q", printingsQuery(exactName))
+						.queryParam("unique", "prints")
+						.queryParam("order", "released")
+						.queryParam("dir", "desc")
+						.build())
+				.retrieve()
+				.onStatus(status -> status.value() == 404, (request, response) -> {
+					// "No cards match" comes back as 404 with an error object that has no data.
+				})
+				.body(ScryfallList.class);
+		return collectPages(first, next -> {
+			throttle();
+			return http.get().uri(URI.create(next)).retrieve().body(ScryfallList.class);
+		}, max);
+	}
+
+	/** The search for every printing of exactly this name. No lang: filter, which would hide printings that have no English version. */
+	static String printingsQuery(String exactName) {
+		return "!\"" + exactName.replace("\"", " ").trim() + "\" game:paper";
+	}
+
+	/** The cards of a search, page after page, until Scryfall has no more or {@code max} is reached. Cards without an id are skipped. */
+	static List<ScryfallCard> collectPages(ScryfallList first, java.util.function.Function<String, ScryfallList> fetchNext, int max) {
+		List<ScryfallCard> found = new java.util.ArrayList<>();
+		for (ScryfallList page = first; page != null && page.data() != null; page = fetchNext.apply(page.next_page())) {
+			for (ScryfallCard card : page.data()) {
+				if (card.id() != null) {
+					found.add(card);
+					if (found.size() >= max) {
+						return found;
+					}
+				}
+			}
+			if (!Boolean.TRUE.equals(page.has_more()) || page.next_page() == null) {
+				break;
+			}
+		}
+		return found;
 	}
 
 	public record CollectionResult(List<ScryfallCard> data, List<NameIdentifier> not_found) {

@@ -8,6 +8,8 @@ import { api, ApiError } from "@/lib/api";
 import { formatPrice } from "@/lib/links";
 import type { CustomPrinting, DeckCardLine, Printing } from "@/lib/types";
 
+const BATCH = 60;
+
 interface Props {
   line: DeckCardLine | null;
   onClose: () => void;
@@ -16,19 +18,26 @@ interface Props {
 }
 
 /**
- * The art choices for a card, in two sections: the player's own custom art, and every English paper
- * printing from Scryfall, newest first. Picking one changes the art for that card in the deck.
+ * The art choices for a card, in two sections: the player's own custom art, and every paper printing
+ * from Scryfall, newest first (in English where one exists, otherwise in its only language, as on
+ * Scryfall). Picking one changes the art for that card in the deck. A basic land has hundreds of
+ * printings, so they are shown a batch at a time.
  */
 export function PrintingPicker({ line, onClose, onChoose, onChooseCustom }: Props) {
   const [printings, setPrintings] = useState<Printing[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [shown, setShown] = useState(BATCH);
   const cardId = line?.cardId ?? null;
+  // An old printing in use further down the list stays in view, so "Current" is never hidden.
+  const currentAt = printings && line ? printings.findIndex((printing) => printing.scryfallId === line.printingId) : -1;
+  const visible = Math.max(shown, currentAt + 1);
 
   useEffect(() => {
     if (!cardId) return;
     let cancelled = false;
     setPrintings(null);
     setError(null);
+    setShown(BATCH);
     api<Printing[]>(`/api/cards/${cardId}/printings`)
       .then((list) => {
         if (!cancelled) setPrintings(list);
@@ -66,7 +75,7 @@ export function PrintingPicker({ line, onClose, onChoose, onChooseCustom }: Prop
 
           {printings && (
             <ul className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-5 gap-y-7">
-              {printings.map((printing) => {
+              {printings.slice(0, visible).map((printing) => {
                 const current = line.customPrintingId === null && printing.scryfallId === line.printingId;
                 return (
                   <li key={printing.scryfallId}>
@@ -95,6 +104,18 @@ export function PrintingPicker({ line, onClose, onChoose, onChooseCustom }: Prop
                 );
               })}
             </ul>
+          )}
+
+          {printings && printings.length > visible && (
+            <div className="mt-8 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setShown(visible + BATCH)}
+                className="pill min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full border border-line px-6 text-[13px] [@media(pointer:coarse)]:text-[15px] font-medium"
+              >
+                Show {Math.min(BATCH, printings.length - visible)} more of {printings.length - visible}
+              </button>
+            </div>
           )}
 
           <div className="mt-8 flex justify-end">

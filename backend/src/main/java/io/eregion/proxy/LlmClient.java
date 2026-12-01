@@ -22,6 +22,14 @@ public interface LlmClient {
 		throw ApiException.unavailable("Chat is not supported by this model provider.");
 	}
 
+	/**
+	 * Like {@link #complete}, with one image the model must look at (a render to judge). Default implementation refuses, so a
+	 * provider that cannot see images says so instead of answering blind.
+	 */
+	default String completeWithImage(String system, String user, byte[] image, String mediaType) {
+		throw ApiException.unavailable("This model provider cannot look at images.");
+	}
+
 	/** The name stored with each generation. */
 	String modelName();
 }

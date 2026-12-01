@@ -85,7 +85,66 @@ class ProxyPromptServiceTest {
 	void aReplyWithoutAnAspectRatioGetsOne() {
 		Draft draft = service(new Scripted(GOOD_NICKNAME)).generate("LORE TEXT", SENTINEL, Mode.NICKNAME, List.of(), null, null, false, false);
 
-		assertThat(draft.prompt()).endsWith("open palm --ar 5:7 --no text, watermark, signature");
+		assertThat(draft.prompt()).endsWith("open palm. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
+	}
+
+	@Test
+	void theCardArtStyleLineGoesBeforeTheParameters() {
+		assertThat(ProxyPromptService.withStyle("a lantern on a ledge --ar 5:7 --no hands"))
+				.isEqualTo("a lantern on a ledge. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no hands");
+		assertThat(ProxyPromptService.withStyle("a lantern on a ledge,"))
+				.isEqualTo("a lantern on a ledge. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail");
+	}
+
+	@Test
+	void aCreaturePromptAlwaysRefusesTheCloseUp() {
+		assertThat(ProxyPromptService.withFraming("a wizard on a tower --ar 5:7 --no white robes,", "Creature — Human Wizard"))
+				.isEqualTo("a wizard on a tower --ar 5:7 --no white robes, close-up, portrait crop, cropped head");
+		assertThat(ProxyPromptService.withFraming("a wizard --no text --style raw", "Legendary Planeswalker — Gandalf"))
+				.isEqualTo("a wizard --no text, close-up, portrait crop, cropped head --style raw");
+		assertThat(ProxyPromptService.withFraming("a wizard --ar 5:7", "Creature — Human Wizard"))
+				.isEqualTo("a wizard --ar 5:7 --no close-up, portrait crop, cropped head");
+	}
+
+	@Test
+	void anObjectOrAPromptThatAlreadyRefusesTheCloseUpIsLeftAlone() {
+		String relic = "a ring on a ledge --ar 5:7 --no hands";
+		assertThat(ProxyPromptService.withFraming(relic, "Legendary Artifact")).isEqualTo(relic);
+		String own = "a wizard --ar 5:7 --no close-up, text";
+		assertThat(ProxyPromptService.withFraming(own, "Creature — Human Wizard")).isEqualTo(own);
+	}
+
+	@Test
+	void aPromptThatAlreadyHasTheStyleLineKeepsItsOwn() {
+		String own = "a lantern. Painterly digital fantasy illustration, Magic: The Gathering card art style, cold vigil atmosphere, high detail --ar 5:7";
+		assertThat(ProxyPromptService.withStyle(own)).isEqualTo(own);
+	}
+
+	@Test
+	void aDeckWithItsOwnPalettesGetsNoGeneralColourKeys() {
+		var own = new ProxyDtos.DeckMemory("PALETTES: pick one of these.\n01 Vivid saturated colours: deep cobalt sky, chalk white.", List.of(), List.of());
+		String withOwn = ProxyPromptService.userMessage("LORE", SENTINEL, Mode.NICKNAME, List.of(), null, null, false, false, false, null, List.of(),
+				own, (String) null);
+		assertThat(withOwn).doesNotContain("# Colour and light for this card");
+		String general = ProxyPromptService.userMessage("LORE", SENTINEL, Mode.NICKNAME, List.of(), null, null, false, false, false, null, List.of(),
+				ProxyDtos.DeckMemory.EMPTY, (String) null);
+		assertThat(general).contains("# Colour and light for this card");
+	}
+
+	@Test
+	void theMutedColourTermsAreAddedOnlyWhenMissing() {
+		assertThat(ProxyPromptService.withVividColour("a lantern --ar 5:7 --no text, muted colors, crowd"))
+				.isEqualTo("a lantern --ar 5:7 --no text, muted colors, crowd, desaturated, washed out");
+		assertThat(ProxyPromptService.withVividColour("a lantern --ar 5:7 --no text"))
+				.isEqualTo("a lantern --ar 5:7 --no text, muted colors, desaturated, washed out");
+		String full = "a lantern --no muted colors, desaturated, washed out";
+		assertThat(ProxyPromptService.withVividColour(full)).isEqualTo(full);
+	}
+
+	@Test
+	void aDeckWithItsOwnOilPaintingLineGetsNoSecondStyleLine() {
+		String own = "a lantern on a ledge. Oil painting, visible brushwork. --ar 5:7 --no text, border";
+		assertThat(ProxyPromptService.withStyle(own)).isEqualTo(own);
 	}
 
 	@Test
@@ -124,6 +183,39 @@ class ProxyPromptServiceTest {
 		assertThat(user).contains("old prompt text").contains("make the armor darker");
 		assertThat(user).contains("NICKNAME");
 		assertThat(llm.systems.get(0)).isNotBlank();
+	}
+
+	@Test
+	void craftFollowsTheCardType() {
+		assertThat(ProxyPromptService.craftKinds("Land - Swamp Mountain")).containsExactly("method", "land");
+		assertThat(ProxyPromptService.craftKinds("Creature - Elder Dragon")).containsExactly("method", "dragon");
+		assertThat(ProxyPromptService.craftKinds("Legendary Creature - Human Wizard")).containsExactly("method");
+		assertThat(ProxyPromptService.craftKinds("Artifact Creature - Golem")).containsExactly("method");
+		assertThat(ProxyPromptService.craftKinds("Enchantment - Aura")).containsExactly("method", "enchantment");
+		assertThat(ProxyPromptService.craftKinds("Instant")).containsExactly("method", "instant");
+		assertThat(ProxyPromptService.craftKinds("Sorcery")).containsExactly("method", "sorcery");
+		assertThat(ProxyPromptService.craftKinds("Legendary Artifact - Equipment")).containsExactly("method", "artifact");
+		assertThat(ProxyPromptService.craftKinds(null)).containsExactly("method");
+	}
+
+	@Test
+	void theSystemPromptCarriesTheCraftForTheCardType() {
+		var llm = new Scripted(GOOD_RESKIN);
+		var land = new CardFacts("Blood Crypt", "", "Land - Swamp Mountain", "", "({T}: Add {B} or {R}.)");
+
+		service(llm).generate("LORE TEXT", land, Mode.RESKIN, List.of(), null, null, false, false);
+
+		assertThat(llm.systems.get(0)).contains("# Craft reference").contains("MTG Land Card Art").contains("MTG Card Prompt Build")
+				.doesNotContain("MTG Instant Card Art");
+	}
+
+	@Test
+	void aWithheldTypeGetsOnlyTheGeneralMethod() {
+		var llm = new Scripted(GOOD_RESKIN);
+
+		service(llm).generate("LORE TEXT", COPPER, Mode.RESKIN, List.of(), null, null, true, false);
+
+		assertThat(llm.systems.get(0)).contains("MTG Card Prompt Build").doesNotContain("MTG Dragon Card Art");
 	}
 
 	static final CardFacts COPPER = new CardFacts("Ancient Copper Dragon", "{4}{R}{R}", "Creature - Elder Dragon", "R",
@@ -423,11 +515,28 @@ class ProxyPromptServiceTest {
 	}
 
 	@Test
-	void aPromptOfMoreThanOneHundredFortyWordsIsRefusedWithItsLength() {
-		String longBody = "a steel dragon on a ledge " + "with one more plain detail ".repeat(30);
+	void aPromptOfMoreThanTwoHundredFortyWordsIsRefusedWithItsLength() {
+		String longBody = "a steel dragon on a ledge " + "with one more plain detail ".repeat(50);
 		var draft = withPrompt("Korvathiel", longBody + " --ar 5:7 --no halo", "t", "dragon");
 
-		assertThat(ProxyPromptService.problemWith(COPPER, Mode.NICKNAME, draft, List.of(), LORE)).contains("words: cut it to about 90");
+		assertThat(ProxyPromptService.problemWith(COPPER, Mode.NICKNAME, draft, List.of(), LORE)).contains("words: cut it to about 200");
+	}
+
+	@Test
+	void aLockedDesignOfAboutTwoHundredWordsIsAccepted() {
+		String body = "a steel dragon on a ledge " + "with one more plain detail ".repeat(38);
+		var draft = withPrompt("Korvathiel", body + " --ar 5:7 --no halo", "t", "dragon");
+
+		assertThat(ProxyPromptService.problemWith(COPPER, Mode.NICKNAME, draft, List.of(), LORE)).isNull();
+	}
+
+	@Test
+	void aCanonSettingsNamesMayStandInThePrompt() {
+		String canon = "# Cosmology\nCanon source: J.R.R. Tolkien's The Lord of the Rings\n\n# Named characters\n- Sauron — The Shadow\n";
+		var draft = new Draft("Sauron, Lord of Embers", new ProxyDtos.Character("The Shadow", "Sauron in his armour", "Maia", "r", "s"),
+				"Sauron in black iron armour on a ridge above Mordor --ar 5:7 --no text");
+
+		assertThat(ProxyPromptService.problemWith(COPPER, Mode.NICKNAME, draft, List.of("Sauron"), canon)).isNull();
 	}
 
 	@Test
@@ -550,10 +659,127 @@ class ProxyPromptServiceTest {
 	}
 
 	@Test
-	void creaturesDoNotGetABrainstormPass() {
-		var llm = new ScriptedWithChat("should never be asked", GOOD_NICKNAME);
+	void anAnswerWithPartsKeepsThem() {
+		String reply = "{\"character\":{\"tier\":\"t\",\"who\":\"w\",\"race\":\"r\",\"role\":\"o\",\"signature\":\"s\"},"
+				+ "\"prompt\":\"a king --ar 5:7\",\"parts\":{\"design\":\"a king\",\"pose\":\"seated\",\"setting\":\"\",\"light\":\"\",\"palette\":\"\",\"camera\":\"low\"}}";
+
+		Draft draft = ProxyPromptService.parse(reply, Mode.RESKIN);
+
+		assertThat(draft.parts().design()).isEqualTo("a king");
+		assertThat(draft.parts().camera()).isEqualTo("low");
+		assertThat(ProxyPromptService.parse(GOOD_RESKIN, Mode.RESKIN).parts()).isNull();
+	}
+
+	@Test
+	void partsAreAssembledInOrderBeforeTheCurrentStyleLineAndParameters() {
+		var parts = new ProxyDtos.Parts("a king", "seated!", "", "ember light", "", "low camera");
+		String current = "old words. Painterly digital fantasy illustration, Magic: The Gathering card art style, grim, high detail --ar 5:7 --no halo";
+
+		assertThat(ProxyPromptService.assemble(parts, current)).isEqualTo(
+				"a king. seated! ember light. low camera. Painterly digital fantasy illustration, Magic: The Gathering card art style, grim, high detail --ar 5:7 --no halo");
+	}
+
+	@Test
+	void pitchesAreReadAndABadReplyIsRetried() {
+		var llm = new Scripted("not json", "{\"moment\":\"m\",\"subject\":\"s\",\"pitches\":[\"one\",\"two\",\"three\"]}");
+
+		var pitches = service(llm).pitches("L", SENTINEL, Mode.NICKNAME, List.of(), false, false, false, null, ProxyDtos.DeckMemory.EMPTY,
+				new ProxyDtos.Direction("a dark Thranduil", null, null, null));
+
+		assertThat(pitches.pitches()).containsExactly("one", "two", "three");
+		assertThat(llm.users.get(0)).contains("three pitches, no prompt yet").contains("a dark Thranduil");
+		assertThat(llm.users.get(1)).contains("Your previous answer was rejected");
+	}
+
+	@Test
+	void onePartIsRewrittenFromTheModelsText() {
+		var llm = new Scripted("{\"text\":\"kneeling at the edge of a pool\"}");
+		var parts = new ProxyDtos.Parts("a king", "seated", "a wood", "", "", "low");
+
+		String text = service(llm).rewritePart("L", SENTINEL, Mode.RESKIN, ProxyDtos.DeckMemory.EMPTY, new Draft(null, null, "a king --ar 5:7", parts), parts,
+				"pose", "make him kneel");
+
+		assertThat(text).isEqualTo("kneeling at the edge of a pool");
+		assertThat(llm.users.get(0)).contains("Rewrite only the pose part").contains("make him kneel").contains("- design: a king");
+	}
+
+	@Test
+	void aRenderIsJudgedWithTheImageAndGivesCausesAndALesson() {
+		var seen = new ArrayList<byte[]>();
+		var llm = new Scripted() {
+			@Override
+			public String completeWithImage(String system, String user, byte[] image, String mediaType) {
+				seen.add(image);
+				users.add(user);
+				return "{\"character\":{\"tier\":\"t\",\"who\":\"w\",\"race\":\"r\",\"role\":\"o\",\"signature\":\"s\"},"
+						+ "\"prompt\":\"a smaller king --ar 5:7\",\"diagnosis\":[\"no scale anchor\"],\"lesson\":\"Give every giant a scale anchor.\"}";
+			}
+		};
+
+		var result = service(llm).render("L", SENTINEL, Mode.RESKIN, List.of(), ProxyDtos.DeckMemory.EMPTY, new Draft(null, null, "a giant king --ar 5:7"),
+				new byte[] { 1, 2, 3 }, "image/png");
+
+		assertThat(seen).hasSize(1);
+		assertThat(llm.users.get(0)).contains("judge the render").contains("a giant king");
+		assertThat(result.diagnosis()).containsExactly("no scale anchor");
+		assertThat(result.lesson()).isEqualTo("Give every giant a scale anchor.");
+		assertThat(result.draft().prompt()).startsWith("a smaller king");
+	}
+
+	@Test
+	void thePlayersColoursLeadTheComposition() {
+		var llm = new Scripted(GOOD_NICKNAME);
+		var direction = new ProxyDtos.Direction(null, null, null, null, List.of("ember orange", "ash grey", "near-black iron"), "smoke black");
+
+		service(llm).generate("L", SENTINEL, Mode.NICKNAME, List.of(), null, null, false, true, false, null, ProxyDtos.DeckMemory.EMPTY, direction);
+
+		assertThat(llm.users.get(0)).contains("# The player's colours for this card").contains("Palette: ember orange, ash grey, near-black iron")
+				.contains("Background: smoke black").contains("fills most of the frame").contains("the player's choice wins").contains("never pastel");
+	}
+
+	@Test
+	void aBackgroundAloneIsEnoughAndNoColoursMeansNoSection() {
+		assertThat(ProxyPromptService.colourSection(List.of(), "deep night blue")).contains("Background: deep night blue").doesNotContain("Palette:");
+		assertThat(ProxyPromptService.colourSection(List.of(), " ")).isEmpty();
+		assertThat(new ProxyDtos.Direction(null, null, null, null, List.of("a", " ", "b", "c", "d"), null).palette()).containsExactly("a", "b", "c");
+	}
+
+	@Test
+	void thePlayersPremiseLeadsTheDesignInBothPasses() {
+		var llm = new ScriptedWithChat("Moment: the king's frost. Plan: an elvenking on an antlered throne.", GOOD_NICKNAME);
+
+		service(llm).generate("L", SENTINEL, Mode.NICKNAME, List.of(), null, null, false, false, false, null, ProxyDtos.DeckMemory.EMPTY,
+				"a dark Thranduil");
+
+		assertThat(llm.chatAsks.get(0)).contains("# The player's premise for this card").contains("a dark Thranduil");
+		assertThat(llm.users.get(0)).contains("# The player's premise for this card").contains("a dark Thranduil");
+	}
+
+	@Test
+	void withoutAPremiseThereIsNoPremiseSection() {
+		var llm = new Scripted(GOOD_NICKNAME);
 
 		service(llm).generate("L", SENTINEL, Mode.NICKNAME, List.of(), null, null, false, false);
+
+		assertThat(llm.users.get(0)).doesNotContain("premise");
+	}
+
+	@Test
+	void creaturesGetAConceptPassToo() {
+		var llm = new ScriptedWithChat("Moment: the sentinel's coin drops. Plan: a toll-keeper on a cliff.", GOOD_NICKNAME);
+
+		service(llm).generate("L", SENTINEL, Mode.NICKNAME, List.of(), null, null, false, false);
+
+		assertThat(llm.chatAsks).hasSize(1);
+		assertThat(llm.chatAsks.get(0)).contains("concept pass only, do not write JSON yet").contains("Three divergent stagings");
+		assertThat(llm.users.get(0)).contains("Committed concept").contains("toll-keeper on a cliff");
+	}
+
+	@Test
+	void withTheRulesTextWithheldThereIsNoConceptPass() {
+		var llm = new ScriptedWithChat("should never be asked", GOOD_NICKNAME);
+
+		service(llm).generate("L", SENTINEL, Mode.NICKNAME, List.of(), null, null, false, true);
 
 		assertThat(llm.chatAsks).isEmpty();
 	}

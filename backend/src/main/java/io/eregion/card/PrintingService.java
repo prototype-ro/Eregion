@@ -17,7 +17,8 @@ public class PrintingService {
 
 	private static final Logger log = LoggerFactory.getLogger(PrintingService.class);
 	private static final Duration FRESH_FOR = Duration.ofDays(7);
-	private static final int MAX_PRINTINGS = 120;
+	/** High enough for every printing of a basic land (Island has close to 700), each page of 175 costing one throttled request. */
+	private static final int MAX_PRINTINGS = 1000;
 
 	private final CardRepository cards;
 	private final PrintingRepository printings;

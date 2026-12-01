@@ -4,10 +4,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,7 +17,14 @@ import org.springframework.stereotype.Service;
 
 import io.eregion.common.ApiException;
 import io.eregion.proxy.ProxyDtos.CardFacts;
+import io.eregion.proxy.ProxyDtos.CardNote;
 import io.eregion.proxy.ProxyDtos.Character;
+import io.eregion.proxy.ProxyDtos.DeckMemory;
+import io.eregion.proxy.ProxyDtos.Design;
+import io.eregion.proxy.ProxyDtos.Direction;
+import io.eregion.proxy.ProxyDtos.LibraryCharacter;
+import io.eregion.proxy.ProxyDtos.Parts;
+import io.eregion.proxy.ProxyDtos.Pitches;
 import io.eregion.proxy.ProxyDtos.Draft;
 import io.eregion.proxy.ProxyDtos.Mode;
 import io.eregion.proxy.ProxyDtos.Pick;
@@ -59,19 +68,80 @@ public class ProxyPromptService {
 			java.util.Map.entry("Tempo", Pattern.compile("(?i)\\breturn target\\b")),
 			java.util.Map.entry("Card selection", Pattern.compile("(?i)\\bdraw\\s+\\w*\\s*cards?\\b")));
 
+	/** The card-art craft, one file per kind of card (built from the skills by backend/scripts/sync_craft.py). */
+	static final List<String> CRAFT_KINDS = List.of("method", "land", "dragon", "enchantment", "instant", "sorcery", "artifact");
+
 	private final LlmClient llm;
 	private final String rules;
+	private final java.util.Map<String, String> craft;
 	private final List<ArchiveEntry> instantArchive;
 
 	public ProxyPromptService(LlmClient llm) {
 		this.llm = llm;
-		try (var in = ProxyPromptService.class.getResourceAsStream("/proxy-rules.md")) {
-			this.rules = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+		this.rules = resource("/proxy-rules.md");
+		var loaded = new java.util.LinkedHashMap<String, String>();
+		for (String kind : CRAFT_KINDS) {
+			loaded.put(kind, resource("/craft/" + kind + ".md"));
+		}
+		this.craft = java.util.Collections.unmodifiableMap(loaded);
+		this.instantArchive = loadArchive("/instant-reference-prompts.md");
+	}
+
+	private static String resource(String path) {
+		try (var in = ProxyPromptService.class.getResourceAsStream(path)) {
+			if (in == null) {
+				throw new IllegalStateException("Missing resource " + path);
+			}
+			return new String(in.readAllBytes(), StandardCharsets.UTF_8);
 		}
 		catch (IOException ex) {
 			throw new UncheckedIOException(ex);
 		}
-		this.instantArchive = loadArchive("/instant-reference-prompts.md");
+	}
+
+	/**
+	 * Which craft files apply to a card: the general method always, plus the one for its kind. A creature is designed as a
+	 * character whatever else its type line says (an artifact or enchantment creature too); a dragon gets the dragon craft.
+	 */
+	static List<String> craftKinds(String typeLine) {
+		String type = nullToEmpty(typeLine).toLowerCase(Locale.ROOT);
+		String kind = null;
+		if (type.contains("creature")) {
+			kind = type.contains("dragon") ? "dragon" : null;
+		}
+		else if (type.contains("land")) {
+			kind = "land";
+		}
+		else if (type.contains("instant")) {
+			kind = "instant";
+		}
+		else if (type.contains("sorcery")) {
+			kind = "sorcery";
+		}
+		else if (type.contains("enchantment")) {
+			kind = "enchantment";
+		}
+		else if (type.contains("artifact")) {
+			kind = "artifact";
+		}
+		return kind == null ? List.of("method") : List.of("method", kind);
+	}
+
+	/**
+	 * The system prompt for one card: the fixed rules, then the craft for its kind. It is the same for every card of a
+	 * kind, so the model service can cache it. With the type withheld only the general method is sent, since the lore
+	 * decides what the subject is.
+	 */
+	String systemFor(CardFacts card, boolean ignoreType) {
+		var out = new StringBuilder(rules.strip());
+		out.append("\n\n# Craft reference for this card's type\n\n")
+				.append("How to design strong card art for this kind of card. Apply it while designing. Where it conflicts with the rules ")
+				.append("above or the deck lore (the output format, the aspect ratio, the closing suffix, what to name), the rules above and ")
+				.append("the deck lore win. Its examples are illustrations, never content to copy.\n\n");
+		for (String kind : ignoreType ? List.of("method") : craftKinds(card.typeLine())) {
+			out.append(craft.get(kind).strip()).append("\n\n");
+		}
+		return out.toString();
 	}
 
 	/** Parses the `- **Name** | Register | Subtype | style | prompt` lines of a reference-prompt archive file. Missing file -> empty list. */
@@ -130,20 +200,48 @@ public class ProxyPromptService {
 
 	/**
 	 * A free-form (not JSON-constrained) call that lets the model actually deliberate — pick a register, sketch three
-	 * divergent concepts, commit to one — before the JSON-locked generation call has to decide anything. A
-	 * non-reasoning model forced straight into {@code response_format: json_object} has no room to think this
-	 * through; this gives it one. Returns null (and logs a warning) rather than failing the whole generation if the
+	 * divergent concepts, commit to one — before the JSON-locked generation call has to decide anything, so the
+	 * concept is chosen in the open rather than inside the call that must also get the JSON right. Returns null (and
+	 * logs a warning) rather than failing the whole generation if the
 	 * brainstorming call itself errors — the final call still works without it, just with less deliberation behind it.
 	 */
-	String tryBrainstorm(String lore, CardFacts card, Mode mode, List<Pick> others, String tier, List<ArchiveEntry> anchors) {
+	String tryBrainstorm(String system, String lore, CardFacts card, Mode mode, List<Pick> others, String tier, List<ArchiveEntry> anchors,
+			DeckMemory memory, Direction direction) {
 		try {
-			String ask = userMessage(lore, card, mode, others, null, null, false, false, false, tier, anchors) + brainstormTask();
-			return llm.chat(rules, List.of(new LlmClient.Turn("user", ask))).strip();
+			String ask = userMessage(lore, card, mode, others, null, null, false, false, false, tier, anchors, memory, direction)
+					+ (isInstantOrSorcery(card) ? brainstormTask() : conceptTask());
+			return llm.chat(system, List.of(new LlmClient.Turn("user", ask))).strip();
 		}
 		catch (RuntimeException ex) {
 			log.warn("Brainstorm pass failed, generating without it: {}", ex.toString());
 			return null;
 		}
+	}
+
+	/**
+	 * The concept pass for every card that is not an instant or sorcery: decide who and what the card shows, and three
+	 * divergent ways to stage it, before the JSON call has to commit to anything. This is what keeps cards from coming out
+	 * as generic portraits that look like each other.
+	 */
+	static String conceptTask() {
+		return "\n# Task — concept pass only, do not write JSON yet\n\n"
+				+ "Do not answer with JSON in this reply. In plain prose, under 320 words:\n"
+				+ "1. The mechanic as one witnessed moment: what would someone standing there see happen, once, physically?\n"
+				+ "2. Who or what the card shows, following the deck rules and lore in order (the deck's theme and character order win over "
+				+ "general habits), and that subject's personality in one sentence.\n"
+				+ "3. The subject's design: if the deck rules or an approved design already fix this subject's look, restate it word for word. "
+				+ "Otherwise design it now in concrete, countable physical parts (silhouette, head and face or the absence of one, crown or "
+				+ "headgear with a size anchor, garments and their material, what the hands hold), plus the one signature detail that ties it "
+				+ "to the mechanic. No film costume description beyond what the deck rules allow.\n"
+				+ "4. Three divergent stagings, one line each, that differ in at least three of: pose (named as one real action, such as "
+				+ "arms spread cruciform or a sprinter's lunge, never left/right limb instructions), camera, setting and its one landmark, light "
+				+ "and the hottest point, the reactor or consequence.\n"
+				+ "5. Check each staging against \"# Already chosen for other cards in this deck\" and the approved designs: cross out any that "
+				+ "repeats a setting, pose, camera, palette or signature already used. Pick the strongest survivor and say in one sentence why "
+				+ "the others lost.\n"
+				+ "6. The final visual plan, in this order: subject and design, pose, setting, light sources (key light, rim light and which point "
+				+ "is the hottest), three named colours with a warm/cool contrast, camera and what must be fully in frame.\n"
+				+ "This is the only place the deliberation happens; the next message asks for the final JSON built from the plan you commit to here.\n";
 	}
 
 	static String brainstormTask() {
@@ -188,41 +286,219 @@ public class ProxyPromptService {
 	/** @param tier the lore group the card must be placed in, or null or blank to let the model choose */
 	public Draft generate(String lore, CardFacts card, Mode mode, List<Pick> others, Draft previous, String instruction, boolean ignoreType,
 			boolean ignoreRulesText, boolean loreOnly, String tier) {
+		return generate(lore, card, mode, others, previous, instruction, ignoreType, ignoreRulesText, loreOnly, tier, DeckMemory.EMPTY);
+	}
+
+	/** @param memory the deck's standing rules, lessons from earlier renders and approved designs, sent with every request */
+	public Draft generate(String lore, CardFacts card, Mode mode, List<Pick> others, Draft previous, String instruction, boolean ignoreType,
+			boolean ignoreRulesText, boolean loreOnly, String tier, DeckMemory memory) {
+		return generate(lore, card, mode, others, previous, instruction, ignoreType, ignoreRulesText, loreOnly, tier, memory, Direction.NONE);
+	}
+
+	/** @param premise what the player wants this card to show ("a dark Thranduil"), or null to let the deck rules and lore decide */
+	public Draft generate(String lore, CardFacts card, Mode mode, List<Pick> others, Draft previous, String instruction, boolean ignoreType,
+			boolean ignoreRulesText, boolean loreOnly, String tier, DeckMemory memory, String premise) {
+		return generate(lore, card, mode, others, previous, instruction, ignoreType, ignoreRulesText, loreOnly, tier, memory, Direction.premise(premise));
+	}
+
+	/**
+	 * @param direction what the player asked for: a premise, a character (and race), and a pitch they picked. A picked pitch takes
+	 *        the place of the concept pass, so the prompt is written straight from it.
+	 */
+	public Draft generate(String lore, CardFacts card, Mode mode, List<Pick> others, Draft previous, String instruction, boolean ignoreType,
+			boolean ignoreRulesText, boolean loreOnly, String tier, DeckMemory memory, Direction direction) {
+		Direction asked = direction == null ? Direction.NONE : direction;
 		List<ArchiveEntry> anchors = (ignoreRulesText || loreOnly) ? List.of() : anchorsFor(card);
 		if (isInstantOrSorcery(card)) {
 			log.info("[diag] card={} subtype={} anchors={}", card.name(), subtypeOf(card),
 					anchors.stream().map(a -> a.name() + " (" + a.register() + ")").toList());
 		}
-		String user = userMessage(lore, card, mode, others, previous, instruction, ignoreType, ignoreRulesText, loreOnly, tier, anchors);
-		if (!ignoreRulesText && !loreOnly && isInstantOrSorcery(card)) {
-			String concept = tryBrainstorm(lore, card, mode, others, tier, anchors);
+		String system = systemFor(card, ignoreType);
+		String user = userMessage(lore, card, mode, others, previous, instruction, ignoreType, ignoreRulesText, loreOnly, tier, anchors, memory, asked);
+		String picked = blank(asked.concept());
+		String concept = !picked.isEmpty() ? picked
+				: (!ignoreRulesText && !loreOnly) ? tryBrainstorm(system, lore, card, mode, others, tier, anchors, memory, asked) : null;
+		{
 			if (concept != null) {
-				log.info("[diag] card={} brainstorm={}", card.name(), concept);
-				user += "\n# Committed concept (from a separate brainstorming pass, before this JSON is written)\n\n" + concept
-						+ "\n\nBuild the final prompt from this committed concept — do not reopen the register or concept choice, only turn it into the final compact Midjourney prompt and the JSON fields.\n";
+				log.info("[diag] card={} concept={}", card.name(), concept);
+				user += "\n# Committed concept (" + (picked.isEmpty() ? "from a separate concept pass" : "the pitch the player picked")
+						+ ", before this JSON is written)\n\n" + concept
+						+ "\n\nBuild the final prompt from this committed concept — do not reopen the concept choice. Write it in the plan's order "
+							+ "(subject and design, pose, setting, light with the hottest point named, three named colours, camera and framing), one "
+							+ "concrete fact per clause, and keep every countable design detail from the plan.\n";
 			}
 		}
+		return answer(system, user, card, mode, lore, tier, llm::complete).draft();
+	}
+
+	/** A checked answer and the raw reply it came from (for fields beyond the draft). */
+	record Answered(Draft draft, String reply) {
+	}
+
+	/** Asks until the reply parses and passes the checks; a rejected answer is sent back with the reason, so the retry fixes exactly that. */
+	Answered answer(String system, String user, CardFacts card, Mode mode, String lore, String tier,
+			java.util.function.BinaryOperator<String> call) {
 		BadReply last = null;
 		for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
-			// A rejected answer is sent back with the reason, so the retry fixes that and not something else.
 			String ask = last == null ? user : user + "\n# Your previous answer was rejected\n\n" + last.getMessage() + ". Answer again and fix exactly that.\n";
-			String reply = llm.complete(rules, ask);
+			String reply = call.apply(system, ask);
 			try {
 				Draft draft = parse(reply, mode);
 				String problem = problemWith(card, mode, draft, loreTermsOf(reply), lore, tier);
 				if (problem != null) {
 					throw new BadReply(problem);
 				}
-				if (isInstantOrSorcery(card)) {
-					log.info("[diag] card={} attempt={} final signature={} prompt={}", card.name(), attempt, draft.character().signature(), draft.prompt());
-				}
-				return draft;
+				draft = new Draft(draft.nickname(), draft.character(), withVividColour(withFraming(draft.prompt(), card.typeLine())), draft.parts());
+				return new Answered(draft, reply);
 			}
 			catch (BadReply ex) {
 				last = ex;
 			}
 		}
 		throw ApiException.unavailable("The model's answer could not be read (" + last.getMessage() + "). Try again.");
+	}
+
+	/**
+	 * Three ways to stage the card, for the player to pick from before any prompt is written. Same context as a generation
+	 * (deck lore, memory, the card's thread, the player's direction), no prompt yet.
+	 */
+	public Pitches pitches(String lore, CardFacts card, Mode mode, List<Pick> others, boolean ignoreType, boolean ignoreRulesText, boolean loreOnly,
+			String tier, DeckMemory memory, Direction direction) {
+		String system = systemFor(card, ignoreType);
+		List<ArchiveEntry> anchors = (ignoreRulesText || loreOnly) ? List.of() : anchorsFor(card);
+		String user = userMessage(lore, card, mode, others, null, null, ignoreType, ignoreRulesText, loreOnly, tier, anchors, memory, direction)
+				+ pitchTask();
+		String reason = "not JSON";
+		for (int attempt = 0; attempt < 2; attempt++) {
+			String reply = llm.complete(system, attempt == 0 ? user : user + "\n# Your previous answer was rejected\n\n" + reason + ". Answer again.\n");
+			try {
+				return parsePitches(reply);
+			}
+			catch (BadReply ex) {
+				reason = ex.getMessage();
+			}
+		}
+		throw ApiException.unavailable("The model's pitches could not be read (" + reason + "). Try again.");
+	}
+
+	static String pitchTask() {
+		return "\n# Task — three pitches, no prompt yet\n\n"
+				+ "Do the concept work (the moment the mechanic shows, who or what the card shows by the deck rules and the player's direction, "
+				+ "that subject's design in concrete parts) and stop before writing any Midjourney prompt. Then offer three stagings that differ "
+				+ "in at least three of: pose, camera, setting and its landmark, light and its hottest point, reactor. Each pitch is 2 to 4 "
+				+ "sentences a player can picture at once: who, doing what, where, lit how, seen from where. Check each against the deck's other "
+				+ "cards and this card's thread and do not repeat what was already used or turned down.\n"
+				+ "Reply with one JSON object and nothing else: {\"moment\": string, \"subject\": string, \"pitches\": [string, string, string]}\n";
+	}
+
+	static Pitches parsePitches(String reply) {
+		JsonNode root;
+		try {
+			root = JSON.readTree(stripFence(reply));
+		}
+		catch (RuntimeException ex) {
+			throw new BadReply("not JSON");
+		}
+		List<String> pitches = new ArrayList<>();
+		for (JsonNode pitch : root.path("pitches")) {
+			String text = pitch.asString("").strip();
+			if (!text.isEmpty() && text.length() <= 2000) {
+				pitches.add(text);
+			}
+		}
+		if (pitches.size() < 2) {
+			throw new BadReply("fewer than two usable pitches");
+		}
+		return new Pitches(root.path("moment").asString("").strip(), root.path("subject").asString("").strip(), List.copyOf(pitches));
+	}
+
+	/** Rewrites one part of the current prompt by the player's instruction, leaving every other part as it is. */
+	public String rewritePart(String lore, CardFacts card, Mode mode, DeckMemory memory, Draft current, Parts parts, String part, String instruction) {
+		String system = systemFor(card, false);
+		var user = new StringBuilder(userMessage(lore, card, mode, List.of(), null, null, false, false, false, null, List.of(), memory, Direction.NONE));
+		user.append("# Current prompt\n\n").append(current.prompt()).append("\n\n# Its parts\n\n");
+		for (String name : Parts.NAMES) {
+			user.append("- ").append(name).append(": ").append(nullToEmpty(parts.get(name))).append('\n');
+		}
+		user.append("\n# Task — rewrite one part only\n\nRewrite only the ").append(part).append(" part, following this instruction: ")
+				.append(instruction.strip()).append("\nKeep it consistent with the other parts, which stay exactly as they are. Same craft: concrete ")
+				.append("nouns, one fact per clause. Reply with one JSON object and nothing else: {\"text\": string}\n");
+		String reason = "not JSON";
+		for (int attempt = 0; attempt < 2; attempt++) {
+			String reply = llm.complete(system, attempt == 0 ? user.toString() : user + "\n# Your previous answer was rejected\n\n" + reason + ". Answer again.\n");
+			try {
+				String text = JSON.readTree(stripFence(reply)).path("text").asString("").strip();
+				if (!text.isEmpty() && text.length() <= MAX_PROMPT) {
+					return text;
+				}
+				reason = "the text was empty or too long";
+			}
+			catch (RuntimeException ex) {
+				reason = "not JSON";
+			}
+		}
+		throw ApiException.unavailable("The rewritten part could not be read (" + reason + "). Try again.");
+	}
+
+	/**
+	 * The prompt rebuilt from edited parts: the parts in order, then the current prompt's own style line and parameters, so the
+	 * --no list and the atmosphere phrase survive an edit.
+	 */
+	static String assemble(Parts parts, String currentPrompt) {
+		var body = new StringBuilder();
+		for (String name : Parts.NAMES) {
+			String text = blank(parts.get(name));
+			if (!text.isEmpty()) {
+				body.append(body.isEmpty() ? "" : " ").append(text).append(text.matches(".*[.!?]$") ? "" : ".");
+			}
+		}
+		String current = nullToEmpty(currentPrompt);
+		int style = current.toLowerCase(Locale.ROOT).indexOf("painterly digital fantasy illustration");
+		int params = current.indexOf(" --");
+		String tail = style >= 0 ? current.substring(style) : params >= 0 ? current.substring(params).strip() : "";
+		return withAspect(withStyle((body + " " + tail).strip()));
+	}
+
+	/** What a render taught: the fixed draft, the causes found, and a lesson for the deck when the cause is general. */
+	public record RenderResult(Draft draft, List<String> diagnosis, String lesson) {
+	}
+
+	/**
+	 * Looks at the player's Midjourney render next to the prompt that made it, names what went wrong and why (the cause, not the
+	 * symptom), and writes a fixed prompt. Needs a model that can see images.
+	 */
+	public RenderResult render(String lore, CardFacts card, Mode mode, List<Pick> others, DeckMemory memory, Draft current, byte[] image,
+			String mediaType) {
+		String system = systemFor(card, false);
+		String user = userMessage(lore, card, mode, others, current, "fix what the render shows went wrong", false, false, false, null, List.of(), memory,
+				Direction.NONE) + renderTask();
+		Answered answered = answer(system, user, card, mode, lore, null, (sys, ask) -> llm.completeWithImage(sys, ask, image, mediaType));
+		List<String> diagnosis = new ArrayList<>();
+		String lesson = "";
+		try {
+			JsonNode root = JSON.readTree(stripFence(answered.reply()));
+			for (JsonNode cause : root.path("diagnosis")) {
+				String text = cause.asString("").strip();
+				if (!text.isEmpty()) {
+					diagnosis.add(text);
+				}
+			}
+			lesson = root.path("lesson").asString("").strip();
+		}
+		catch (RuntimeException ex) {
+			// the draft already parsed, so the reply is JSON; a missing diagnosis just stays empty
+		}
+		return new RenderResult(answered.draft(), List.copyOf(diagnosis), lesson.length() > 400 ? lesson.substring(0, 400) : lesson);
+	}
+
+	static String renderTask() {
+		return "\n# Task — judge the render, then fix the prompt\n\n"
+				+ "The image is the player's Midjourney render of the prompt above. Look at it closely. Compare it with the prompt and with the "
+				+ "deck rules: name up to three things that went wrong, each as its cause in the prompt, not just the symptom (for example a "
+				+ "negation that drew the thing, too many competing elements, a film name pulling in the stock costume, a missing scale anchor, "
+				+ "left/right limb instructions). Then write the fixed prompt: change what caused the failures, keep everything that worked. "
+				+ "If a cause would recur on other cards, write it as a one-line lesson for the deck, else leave lesson empty.\n"
+				+ "Reply with the usual JSON object plus two more keys: \"diagnosis\": [string] and \"lesson\": string.\n";
 	}
 
 	static String userMessage(String lore, CardFacts card, Mode mode, List<Pick> others, Draft previous, String instruction, boolean ignoreType,
@@ -242,8 +518,32 @@ public class ProxyPromptService {
 
 	static String userMessage(String lore, CardFacts card, Mode mode, List<Pick> others, Draft previous, String instruction, boolean ignoreType,
 			boolean ignoreRulesText, boolean loreOnly, String tier, List<ArchiveEntry> anchors) {
+		return userMessage(lore, card, mode, others, previous, instruction, ignoreType, ignoreRulesText, loreOnly, tier, anchors, DeckMemory.EMPTY);
+	}
+
+	static String userMessage(String lore, CardFacts card, Mode mode, List<Pick> others, Draft previous, String instruction, boolean ignoreType,
+			boolean ignoreRulesText, boolean loreOnly, String tier, List<ArchiveEntry> anchors, DeckMemory memory) {
+		return userMessage(lore, card, mode, others, previous, instruction, ignoreType, ignoreRulesText, loreOnly, tier, anchors, memory, Direction.NONE);
+	}
+
+	static String userMessage(String lore, CardFacts card, Mode mode, List<Pick> others, Draft previous, String instruction, boolean ignoreType,
+			boolean ignoreRulesText, boolean loreOnly, String tier, List<ArchiveEntry> anchors, DeckMemory memory, String premise) {
+		return userMessage(lore, card, mode, others, previous, instruction, ignoreType, ignoreRulesText, loreOnly, tier, anchors, memory,
+				Direction.premise(premise));
+	}
+
+	static String userMessage(String lore, CardFacts card, Mode mode, List<Pick> others, Draft previous, String instruction, boolean ignoreType,
+			boolean ignoreRulesText, boolean loreOnly, String tier, List<ArchiveEntry> anchors, DeckMemory memory, Direction direction) {
 		var out = new StringBuilder();
 		out.append("# Deck lore\n\n").append(lore == null || lore.isBlank() ? "(none given: keep the result generic)" : lore.strip()).append("\n\n");
+		out.append(memorySection(memory));
+		out.append(directionSection(direction));
+		boolean refining = previous != null && instruction != null && !instruction.isBlank();
+		// A deck whose rules carry their own palette list (a "PALETTES:" section) picks from it; the general keys would compete with it.
+		boolean ownPalettes = memory != null && memory.rules() != null && memory.rules().contains("PALETTES:");
+		if (!refining && !hasColours(direction) && !ownPalettes) {
+			out.append(ColourKeys.section(card, others));
+		}
 		out.append("# Mode\n\n").append(mode).append(mode == Mode.RESKIN ? " (keep the card's own name)" : " (invent a new name)").append("\n\n");
 		if (!blank(tier).isEmpty()) {
 			out.append("# Required tier\n\n");
@@ -338,12 +638,151 @@ public class ProxyPromptService {
 	}
 
 	static String chatSystem(String lore, CardFacts card, Mode mode, boolean ignoreType, boolean ignoreRulesText, boolean loreOnly, Draft current) {
+		return chatSystem(lore, card, mode, ignoreType, ignoreRulesText, loreOnly, current, DeckMemory.EMPTY);
+	}
+
+	/**
+	 * The player's own premise for the card, put above the card so it leads the design. It decides who or what the card shows
+	 * and the twist; the card's mechanic still decides the moment, and the deck's rules, style and quality bar still apply.
+	 */
+	/** The player's premise, chosen character and colours, if any, as the sections that lead the design. */
+	static String directionSection(Direction direction) {
+		if (direction == null) {
+			return "";
+		}
+		var out = new StringBuilder(premiseSection(direction.premise()));
+		out.append(colourSection(direction.palette(), direction.background()));
+		String character = blank(direction.character());
+		if (!character.isEmpty()) {
+			String race = blank(direction.race());
+			out.append("# The player's chosen character for this card\n\n").append(character).append(race.isEmpty() ? "" : " (" + race + ")")
+					.append("\n\nThe card shows this character, in the deck's theme: as the Shadow's own if they are, otherwise as the Ring or ")
+					.append("Sauron would twist them, unless the premise says otherwise. If the character library has a locked design for them, ")
+					.append("reuse it word for word. Name the card after them in the deck's naming style.\n\n");
+		}
+		return out.toString();
+	}
+
+	/**
+	 * The player's colours. The composition is built around them: the background is the field that fills most of the frame, the
+	 * palette colours are the light, the materials and the accent, and the hottest accent sits on the signature detail.
+	 */
+	static String colourSection(List<String> palette, String background) {
+		boolean hasPalette = palette != null && !palette.isEmpty();
+		String field = blank(background);
+		if (!hasPalette && field.isEmpty()) {
+			return "";
+		}
+		var out = new StringBuilder("# The player's colours for this card (build the composition around them)\n\n");
+		if (hasPalette) {
+			out.append("Palette: ").append(String.join(", ", palette)).append('\n');
+		}
+		if (!field.isEmpty()) {
+			out.append("Background: ").append(field).append('\n');
+		}
+		out.append("\nThese are saturated colours: keep them vivid and intense in the prompt (glowing, blazing, deep, saturated), never pastel, ")
+				.append("washed out or muted. A glowing colour on a dark field is a light source that floods the scene and the air around it, the way ")
+				.append("a sickly green glow pours out of Minas Morgul into its valley. ");
+		out.append("Design the scene so these colours come from real things in it, not from a tint over the picture. ");
+		if (!field.isEmpty()) {
+			out.append("The background colour is the field that fills most of the frame: the sky, the ground, the mist, the walls or the water. ");
+		}
+		if (hasPalette) {
+			out.append("The palette colours are the light sources, the subject's materials and the one accent; give them a real warm/cool ")
+					.append("contrast against each other and against the background, put the hottest of them on the signature detail, and name ")
+					.append("exactly these colours in the prompt's palette clause. ");
+		}
+		out.append("Choose the setting, the weather, the time of day and the light so these colours occur naturally. Where they conflict with a "
+				+ "colour habit in the deck rules, the player's choice wins for this card; the Shadow's ember mark may be any of their warm "
+				+ "colours.\n\n");
+		return out.toString();
+	}
+
+	/** Whether the player picked colours for this card; without them the engine offers a colour key instead. */
+	static boolean hasColours(Direction direction) {
+		return direction != null && ((direction.palette() != null && !direction.palette().isEmpty()) || !blank(direction.background()).isEmpty());
+	}
+
+	static String premiseSection(String premise) {
+		if (premise == null || premise.isBlank()) {
+			return "";
+		}
+		return "# The player's premise for this card (build the card on this)\n\n" + premise.strip() + "\n\n"
+				+ "This premise decides who or what the card shows and its twist, and it wins over the deck's character order and over the "
+				+ "named characters listed for other cards. Read it generously: design the strongest version of it that fits the deck's theme. "
+				+ "The card's own mechanic still decides the moment that is shown, and the deck rules, style, quality bar and closing suffix "
+				+ "still apply. Name the card from the premise in the deck's naming style.\n\n";
+	}
+
+	/**
+	 * What the deck remembers, for the model: the player's standing rules, lessons from earlier renders, and designs already
+	 * approved on other cards. Empty when the deck remembers nothing.
+	 */
+	static String memorySection(DeckMemory memory) {
+		if (memory == null || memory.isEmpty()) {
+			return "";
+		}
+		var out = new StringBuilder();
+		if (memory.rules() != null && !memory.rules().isBlank()) {
+			out.append("# Deck rules (the player's standing rules for this deck's art: follow every one; they override general habits)\n\n")
+					.append(memory.rules().strip()).append("\n\n");
+		}
+		if (!memory.lessons().isEmpty()) {
+			out.append("# Lessons from earlier renders (what went wrong before and the fix that worked: apply them so it does not happen again)\n\n");
+			for (String lesson : memory.lessons()) {
+				out.append("- ").append(lesson.strip()).append('\n');
+			}
+			out.append('\n');
+		}
+		if (!memory.characters().isEmpty()) {
+			out.append("# Character library (locked designs. Whenever this card shows one of these characters, reuse the design word for ")
+					.append("word and change only pose, action and setting)\n\n");
+			for (LibraryCharacter character : memory.characters()) {
+				out.append("- ").append(character.name());
+				if (character.race() != null && !character.race().isBlank()) {
+					out.append(" (").append(character.race().strip()).append(')');
+				}
+				out.append(": ").append(nullToEmpty(character.design()).strip()).append('\n');
+			}
+			out.append('\n');
+		}
+		if (!memory.thread().isEmpty()) {
+			out.append("# This card so far (oldest first: what the player asked for, picked, changed and turned down. Do not repeat a ")
+					.append("turned-down result or anything the player said was wrong; build on what they asked for)\n\n");
+			for (CardNote note : memory.thread()) {
+				out.append("- ").append(noteLabel(note.kind())).append(": ").append(note.note().strip());
+				if (note.prompt() != null && !note.prompt().isBlank()) {
+					out.append(" [prompt then: ").append(abbreviate(note.prompt().strip(), 400)).append(']');
+				}
+				out.append('\n');
+			}
+			out.append('\n');
+		}
+		if (!memory.designs().isEmpty()) {
+			out.append("# Approved designs on other cards (the player confirmed these renders. When the same character, creature, place or ")
+					.append("object appears on this card, reuse its physical description from that prompt word for word, and change only ")
+					.append("pose, action and setting. Never copy a design onto a different subject.)\n\n");
+			for (Design design : memory.designs()) {
+				out.append("- ").append(design.cardName());
+				if (design.nickname() != null) {
+					out.append(" (").append(design.nickname()).append(')');
+				}
+				out.append(": ").append(nullToEmpty(design.who())).append(". Prompt: ").append(nullToEmpty(design.prompt())).append('\n');
+			}
+			out.append('\n');
+		}
+		return out.toString();
+	}
+
+	static String chatSystem(String lore, CardFacts card, Mode mode, boolean ignoreType, boolean ignoreRulesText, boolean loreOnly, Draft current,
+			DeckMemory memory) {
 		var out = new StringBuilder();
 		out.append("You help design the art direction for one Magic: The Gathering proxy card before any change is committed. ")
 				.append("Discuss ideas, answer questions, and suggest concrete directions in plain conversational replies — a few sentences, ")
 				.append("never a finished Midjourney prompt or JSON. When the player seems settled on a direction, say so plainly and name the ")
 				.append("single change they should commit; the actual prompt is only written once they commit that refinement separately.\n\n");
 		out.append("# Deck lore\n\n").append(lore == null || lore.isBlank() ? "(none given: keep ideas generic)" : lore.strip()).append("\n\n");
+		out.append(memorySection(memory));
 		out.append("# Card\n\n");
 		out.append(cardSection(card, mode, ignoreType, ignoreRulesText, loreOnly));
 		out.append("Mode: ").append(mode).append(mode == Mode.RESKIN ? " (keeps the card's own name)" : " (invents a new name)").append('\n');
@@ -419,7 +858,23 @@ public class ProxyPromptService {
 				throw new BadReply("a field is too long");
 			}
 		}
-		return new Draft(nickname, new Character(tier, who, race, role, signature), withAspect(prompt));
+		return new Draft(nickname, new Character(tier, who, race, role, signature), withAspect(withStyle(prompt)), partsOf(root.path("parts")));
+	}
+
+	/** The prompt's parts when the answer gave them (at least the design), else null. */
+	static Parts partsOf(JsonNode node) {
+		if (node == null || !node.isObject()) {
+			return null;
+		}
+		String[] values = new String[Parts.NAMES.size()];
+		for (int i = 0; i < values.length; i++) {
+			String text = node.path(Parts.NAMES.get(i)).asString("").strip();
+			values[i] = text.length() > MAX_PROMPT ? text.substring(0, MAX_PROMPT) : text;
+		}
+		if (values[0].isEmpty()) {
+			return null;
+		}
+		return new Parts(values[0], values[1], values[2], values[3], values[4], values[5]);
 	}
 
 	/**
@@ -442,22 +897,26 @@ public class ProxyPromptService {
 			return "the nickname or prompt repeats \"" + echo + "\" from the printed card name, and nothing of the printed name may carry over: invent from the lore";
 		}
 		String body = bodyOf(draft.prompt());
-		for (String term : loreTerms(draft, reportedTerms, lore)) {
-			if (containsPhrase(body, term)) {
-				return "the prompt uses the lore word \"" + term + "\", which the image generator cannot read: describe what it looks like instead";
+		// A canon setting's names (Sauron, Gandalf, Mordor) are known to the image generator, so they may stay in the prompt; only an
+		// invented lore's words mean nothing to it. The beast checks below are that invented lore's own rules, so they go with it.
+		if (!canonLore(lore)) {
+			for (String term : loreTerms(draft, reportedTerms, lore)) {
+				if (containsPhrase(body, term)) {
+					return "the prompt uses the lore word \"" + term + "\", which the image generator cannot read: describe what it looks like instead";
+				}
 			}
-		}
-		String misplaced = humanThingOnABeast(body);
-		if (misplaced != null) {
-			return "the prompt has a beast with \"" + misplaced + "\": a dragon or beast never reads, writes or studies, and nothing human-made (a brazier, lantern, candle or torch) lights its scene: show what it physically does in a place from the lore";
-		}
-		String audience = audienceOfBeasts(body);
-		if (audience != null) {
-			return "the prompt gives a dragon an audience (\"" + audience + "\"): the creature stands alone with at most one reactor, and the lore has no lesser kin to invent";
+			String misplaced = humanThingOnABeast(body);
+			if (misplaced != null) {
+				return "the prompt has a beast with \"" + misplaced + "\": a dragon or beast never reads, writes or studies, and nothing human-made (a brazier, lantern, candle or torch) lights its scene: show what it physically does in a place from the lore";
+			}
+			String audience = audienceOfBeasts(body);
+			if (audience != null) {
+				return "the prompt gives a dragon an audience (\"" + audience + "\"): the creature stands alone with at most one reactor, and the lore has no lesser kin to invent";
+			}
 		}
 		int words = body.isBlank() ? 0 : body.strip().split("\\s+").length;
 		if (words > MAX_WORDS) {
-			return "the prompt is " + words + " words: cut it to about 90, keeping the limb count and the one signature detail";
+			return "the prompt is " + words + " words: cut it to about " + TARGET_WORDS + ", keeping every countable design detail and the one signature detail";
 		}
 		String duplicated = restatedProhibition(draft.prompt());
 		if (duplicated != null) {
@@ -469,7 +928,14 @@ public class ProxyPromptService {
 	private static final Pattern BEAST = Pattern.compile("(?i)\\b(dragon|wyrm|drake|wyvern)s?\\b");
 	private static final Pattern HUMAN_THING = Pattern.compile("(?i)\\b(scrolls?|books?|tomes?|quill|desk|wheelbarrow|reading|reads|writing|writes|studying|braziers?|lanterns?|candles?|torch(?:es)?)\\b");
 
-	private static final int MAX_WORDS = 140;
+	/** A locked character design with pose, setting, light, palette and framing runs to about 200 words; past this it is padding. */
+	private static final int MAX_WORDS = 240;
+	private static final int TARGET_WORDS = 200;
+
+	/** True when the lore draws on a real franchise (its digest names a canon source), whose names the image generator knows. */
+	static boolean canonLore(String lore) {
+		return lore != null && lore.contains("Canon source:");
+	}
 	private static final Pattern AUDIENCE = Pattern.compile("(?i)\\b(two|three|four|five|six|seven|several|many|a crowd of|rows? of|dozens? of|a dozen)\\s+(smaller|lesser|small|tiny|little|younger|lower)\\b");
 
 	/** A crowd of smaller creatures around a dragon or other beast ("five smaller drakes ... watching"), or null. */
@@ -613,6 +1079,26 @@ public class ProxyPromptService {
 		return echoOfPrintedName(card, mode, draft, "");
 	}
 
+	/** The card-art style line every prompt carries before its parameters. Without it Midjourney drifts toward photos and film stills. */
+	static final String STYLE = "Painterly digital fantasy illustration, Magic: The Gathering card art style";
+
+	/**
+	 * Puts the style line in front of the parameters when the reply left it out, so every prompt reads as Magic card art
+	 * whatever the model remembered. A reply that already has it (with its own atmosphere phrase) is left alone, and so is
+	 * one that carries a deck's own medium line ("Oil painting, visible brushwork."): a deck whose rules replace the general
+	 * style line must not get both.
+	 */
+	static String withStyle(String prompt) {
+		String lower = prompt.toLowerCase(Locale.ROOT);
+		if (lower.contains("magic: the gathering card art style") || lower.contains("visible brushwork")) {
+			return prompt;
+		}
+		int params = prompt.indexOf(" --");
+		String text = (params < 0 ? prompt : prompt.substring(0, params)).strip().replaceAll("[,;]+$", "");
+		String rest = params < 0 ? "" : prompt.substring(params);
+		return text + (text.endsWith(".") ? " " : ". ") + STYLE + ", high detail" + rest;
+	}
+
 	/** Every card is printed 5:7, so a reply that forgot the ratio gets it here instead of depending on the model. */
 	static String withAspect(String prompt) {
 		// A comma or semicolon left in front of a parameter is the model's habit, and Midjourney reads it as part of the text.
@@ -620,6 +1106,65 @@ public class ProxyPromptService {
 		String withRatio = tidy.contains("--ar ") ? tidy : tidy + " --ar 5:7";
 		// the closing suffix always has a --no list: a model that left it out gets the plain one instead of none
 		return withRatio.contains("--no ") ? withRatio : withRatio + " --no text, watermark, signature";
+	}
+
+	/** What keeps Midjourney from framing a character as a portrait. */
+	static final String FRAMING_NO = "close-up, portrait crop, cropped head";
+
+	/**
+	 * A creature or planeswalker card is printed full art, with the text box over the bottom 40 percent, so a figure framed as
+	 * a portrait disappears under it. Its --no list always carries the close-up terms, whatever the model remembered.
+	 * Added after the checks, so a prompt that also says "never a close-up" in its sentences is not rejected for it.
+	 */
+	static String withFraming(String prompt, String typeLine) {
+		String type = nullToEmpty(typeLine).toLowerCase(Locale.ROOT);
+		if (!type.contains("creature") && !type.contains("planeswalker")) {
+			return prompt;
+		}
+		if (prompt.toLowerCase(Locale.ROOT).contains("close-up")) {
+			return prompt;
+		}
+		return withNo(prompt, FRAMING_NO);
+	}
+
+	/** What keeps Midjourney from greying a card out. */
+	static final String VIVID_NO = "muted colors, desaturated, washed out";
+
+	/**
+	 * Every card's --no list carries the muted-colour terms, so the deck does not drift into flat, pale pictures. Only the
+	 * terms the prompt does not already have are added, so a model that wrote one of them does not get it twice.
+	 */
+	static String withVividColour(String prompt) {
+		String lower = prompt.toLowerCase(Locale.ROOT);
+		String missing = Arrays.stream(VIVID_NO.split(", ")).filter(term -> !lower.contains(term)).collect(Collectors.joining(", "));
+		return missing.isEmpty() ? prompt : withNo(prompt, missing);
+	}
+
+	/** Adds terms to the end of the prompt's --no list, or starts one. */
+	static String withNo(String prompt, String terms) {
+		int no = prompt.indexOf(" --no ");
+		if (no < 0) {
+			return prompt + " --no " + terms;
+		}
+		int end = prompt.indexOf(" --", no + 6);
+		String list = (end < 0 ? prompt.substring(no + 6) : prompt.substring(no + 6, end)).strip().replaceAll("[,;]+$", "");
+		return prompt.substring(0, no) + " --no " + list + ", " + terms + (end < 0 ? "" : prompt.substring(end));
+	}
+
+	static String noteLabel(String kind) {
+		return switch (kind) {
+			case "PREMISE" -> "Asked for";
+			case "PITCH" -> "Picked the pitch";
+			case "REFINE" -> "Asked to change";
+			case "REJECT" -> "Turned down, because";
+			case "RENDER" -> "The render showed";
+			case "EDIT" -> "Edited by hand";
+			default -> kind;
+		};
+	}
+
+	static String abbreviate(String text, int max) {
+		return text.length() <= max ? text : text.substring(0, max) + "…";
 	}
 
 	/** Models sometimes wrap JSON in a code fence even when told not to. */

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { field, literalInput } from "@/lib/ui";
 import { useCardSearch } from "@/lib/useCardSearch";
 import type { Board, Card } from "@/lib/types";
+import { GameChangerBadge } from "./GameChangerBadge";
 
 interface Props {
   /** Ids of cards already in the deck, so results can offer "Add another". */
@@ -128,7 +129,10 @@ export function CardSearch({ inDeck, owned, showCollection, onAdd, onSetCommande
                     )}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[17px] leading-snug font-medium sm:truncate">{card.name}</p>
+                    <p className="flex min-w-0 items-center gap-2 text-[17px] leading-snug font-medium">
+                      <span className="min-w-0 sm:truncate">{card.name}</span>
+                      {card.gameChanger && <GameChangerBadge />}
+                    </p>
                     <p className="mt-0.5 truncate font-mono text-xs text-muted">
                       {card.typeLine}
                       {card.manaCost && (

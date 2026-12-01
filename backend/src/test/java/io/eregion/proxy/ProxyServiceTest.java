@@ -14,9 +14,15 @@ import org.junit.jupiter.api.Test;
 import io.eregion.card.Card;
 import io.eregion.card.CardRepository;
 import io.eregion.common.ApiException;
+import io.eregion.proxy.ProxyDtos.CardNote;
 import io.eregion.proxy.ProxyDtos.Character;
+import io.eregion.proxy.ProxyDtos.Design;
 import io.eregion.proxy.ProxyDtos.Draft;
 import io.eregion.proxy.ProxyDtos.Generation;
+import io.eregion.proxy.ProxyDtos.Direction;
+import io.eregion.proxy.ProxyDtos.Lesson;
+import io.eregion.proxy.ProxyDtos.LibraryCharacter;
+import io.eregion.proxy.ProxyDtos.Parts;
 import io.eregion.proxy.ProxyDtos.Lore;
 import io.eregion.proxy.ProxyDtos.Mode;
 import io.eregion.proxy.ProxyDtos.Pick;
@@ -36,6 +42,12 @@ class ProxyServiceTest {
 		UUID treatmentId;
 		Mode mode;
 		UUID current;
+		boolean confirmed;
+		String artRules;
+		final List<Lesson> lessonList = new ArrayList<>();
+		List<Design> designList = List.of();
+		final List<CardNote> noteList = new ArrayList<>();
+		final List<LibraryCharacter> library = new ArrayList<>();
 		final List<Generation> generations = new ArrayList<>();
 
 		MemoryRepository() {
@@ -63,7 +75,7 @@ class ProxyServiceTest {
 				return Optional.empty();
 			}
 			Generation now = generations.stream().filter(g -> g.id().equals(current)).findFirst().orElse(null);
-			return Optional.of(new Treatment(treatmentId, cardId, mode, current, now));
+			return Optional.of(new Treatment(treatmentId, cardId, mode, current, now, confirmed));
 		}
 
 		@Override
@@ -84,8 +96,42 @@ class ProxyServiceTest {
 		}
 
 		@Override
+		public void addNote(UUID deckId, UUID cardId, String kind, String note, String prompt) {
+			noteList.add(new CardNote(kind, note, prompt, Instant.now()));
+		}
+
+		@Override
+		public List<CardNote> notes(UUID deckId, UUID cardId, int limit) {
+			return List.copyOf(noteList.subList(Math.max(0, noteList.size() - limit), noteList.size()));
+		}
+
+		@Override
+		public List<String> recurringReasons(UUID deckId, int minCount) {
+			var counts = new java.util.LinkedHashMap<String, Integer>();
+			noteList.stream().filter(n -> n.kind().equals("REJECT")).forEach(n -> counts.merge(n.note(), 1, Integer::sum));
+			return counts.entrySet().stream().filter(e -> e.getValue() >= minCount).map(java.util.Map.Entry::getKey).toList();
+		}
+
+		@Override
+		public List<LibraryCharacter> characters(UUID deckId) {
+			return List.copyOf(library);
+		}
+
+		@Override
+		public void saveCharacter(UUID deckId, String name, String race, String design) {
+			library.removeIf(c -> c.name().equalsIgnoreCase(name));
+			library.add(new LibraryCharacter(UUID.randomUUID(), name, race, design));
+		}
+
+		@Override
+		public boolean deleteCharacter(UUID deckId, UUID characterId) {
+			return library.removeIf(c -> c.id().equals(characterId));
+		}
+
+		@Override
 		public UUID insertGeneration(UUID treatment, String instruction, Draft draft, String model) {
-			var gen = new Generation(UUID.randomUUID(), Instant.now(), instruction, draft.nickname(), draft.character(), draft.prompt(), model);
+			var gen = new Generation(UUID.randomUUID(), Instant.now(), instruction, draft.nickname(), draft.character(), draft.prompt(), model,
+					draft.parts());
 			generations.add(gen);
 			return gen.id();
 		}
@@ -93,6 +139,42 @@ class ProxyServiceTest {
 		@Override
 		public void setCurrent(UUID treatment, UUID generationId) {
 			current = generationId;
+			confirmed = false;
+		}
+
+		@Override
+		public void confirm(UUID treatment, boolean c) {
+			confirmed = c;
+		}
+
+		@Override
+		public String artRules(UUID deckId) {
+			return artRules;
+		}
+
+		@Override
+		public void saveArtRules(UUID deckId, String rules) {
+			artRules = rules;
+		}
+
+		@Override
+		public List<Lesson> lessons(UUID deckId) {
+			return List.copyOf(lessonList);
+		}
+
+		@Override
+		public void addLesson(UUID deckId, String lesson) {
+			lessonList.add(new Lesson(UUID.randomUUID(), lesson, Instant.now()));
+		}
+
+		@Override
+		public boolean deleteLesson(UUID deckId, UUID lessonId) {
+			return lessonList.removeIf(l -> l.id().equals(lessonId));
+		}
+
+		@Override
+		public List<Design> designs(UUID deckId, UUID exceptCardId, int limit) {
+			return designList;
 		}
 
 		@Override
@@ -153,6 +235,146 @@ class ProxyServiceTest {
 	ProxyService service = new ProxyService(repo, new OneCard(), new ProxyPromptService(llm), llm);
 
 	@Test
+	void theDecksRulesLessonsAndApprovedDesignsReachTheModel() {
+		service.saveArtRules(USER, DECK, "Never add --v.\nLands use --ar 5:7.");
+		service.addLesson(USER, DECK, "Too gigantic: state human size and add --no giant.");
+		repo.designList = List.of(new Design("Sol Ring", "The Ring of Thror", "a dwarf king's ring", "a gold ring on a stone plinth"));
+
+		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+
+		assertThat(llm.lastUser).contains("# Deck rules").contains("Never add --v.")
+				.contains("# Lessons from earlier renders").contains("state human size")
+				.contains("# Approved designs").contains("The Ring of Thror").contains("a gold ring on a stone plinth");
+	}
+
+	@Test
+	void aRejectionReasonIsKeptWithTheTurnedDownPromptAndSentNextTime() {
+		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		String first = repo.treatment(DECK, CARD).orElseThrow().current().prompt();
+
+		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false, false, null, false, Direction.NONE, "too generic");
+
+		assertThat(repo.noteList).anySatisfy(n -> {
+			assertThat(n.kind()).isEqualTo("REJECT");
+			assertThat(n.note()).isEqualTo("too generic");
+			assertThat(n.prompt()).isEqualTo(first);
+		});
+		assertThat(llm.lastUser).contains("# This card so far").contains("Turned down, because: too generic");
+	}
+
+	@Test
+	void aChosenCharacterAndAPickedPitchReachTheModelAndTheThread() {
+		Treatment t = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false, false, null, false,
+				new Direction("cold and cruel", "Thranduil", "Elves", "Thranduil on an antlered throne in a dead wood"), null);
+
+		assertThat(llm.lastUser).contains("# The player's chosen character for this card").contains("Thranduil (Elves)")
+				.contains("the pitch the player picked").contains("antlered throne");
+		assertThat(t.current().instruction()).startsWith("Pitch: ");
+		assertThat(repo.noteList).extracting(CardNote::kind).contains("PREMISE", "PITCH");
+	}
+
+	@Test
+	void theChosenColoursGoIntoTheCardsThread() {
+		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false, false, null, false,
+				new Direction(null, null, null, null, List.of("Lórien gold", "silver-white"), "deep night blue"), null);
+
+		assertThat(repo.noteList).anySatisfy(n -> assertThat(n.note()).isEqualTo("Colours: Lórien gold, silver-white on deep night blue"));
+	}
+
+	@Test
+	void aRecurringReasonIsOfferedAsALessonUntilOneSaysIt() {
+		for (int i = 0; i < ProxyService.RECURRING; i++) {
+			repo.addNote(DECK, CARD, "REJECT", "too film-like", "p");
+		}
+		assertThat(service.artMemory(USER, DECK).recurringReasons()).containsExactly("too film-like");
+
+		service.addLesson(USER, DECK, "Too film-like: one clause of likeness, then the twist.");
+		assertThat(service.artMemory(USER, DECK).recurringReasons()).isEmpty();
+	}
+
+	@Test
+	void theLibraryKeepsOneDesignPerNameAndGoesWithEveryRequest() {
+		service.saveCharacter(USER, DECK, "Gríma", "Men", "a pallid stooped man in black");
+		var memory = service.saveCharacter(USER, DECK, "gríma", "Men", "a pallid stooped man in a raven-feather collar");
+
+		assertThat(memory.characters()).extracting(LibraryCharacter::design).containsExactly("a pallid stooped man in a raven-feather collar");
+		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		assertThat(llm.lastUser).contains("# Character library").contains("raven-feather collar");
+
+		assertThat(service.deleteCharacter(USER, DECK, memory.characters().get(0).id()).characters()).isEmpty();
+	}
+
+	@Test
+	void editingThePartsKeepsTheStyleLineAndParameters() {
+		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+
+		Treatment edited = service.editParts(USER, DECK, CARD, new Parts("a pale elf king", "seated", "a dead wood", "", "", "low camera"));
+
+		assertThat(edited.current().prompt()).startsWith("a pale elf king. seated. a dead wood. low camera.")
+				.contains("Magic: The Gathering card art style").endsWith("--ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
+		assertThat(edited.current().instruction()).isEqualTo("Edited by hand");
+	}
+
+	@Test
+	void aPromptWithoutPartsCannotBeRewrittenPartByPart() {
+		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+
+		assertThatThrownBy(() -> service.rewritePart(USER, DECK, CARD, "pose", "kneeling")).isInstanceOf(ApiException.class)
+				.hasMessageContaining("Generate again");
+	}
+
+	@Test
+	void aPremiseReachesTheModelAndIsKeptInTheHistory() {
+		Treatment treatment = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false, false, null, false, "a dark Thranduil");
+
+		assertThat(llm.lastUser).contains("a dark Thranduil");
+		assertThat(treatment.current().instruction()).isEqualTo("Premise: a dark Thranduil");
+	}
+
+	@Test
+	void leavingTheLoreOutAlsoLeavesOutApprovedDesignsButKeepsTheRules() {
+		service.saveArtRules(USER, DECK, "Never add --v.");
+		repo.designList = List.of(new Design("Sol Ring", null, "w", "a gold ring"));
+
+		service.generate(USER, DECK, CARD, Mode.RESKIN, null, false, false, false, null, true);
+
+		assertThat(llm.lastUser).contains("Never add --v.").doesNotContain("# Approved designs");
+	}
+
+	@Test
+	void confirmingApprovesTheCurrentDesignAndANewGenerationClearsIt() {
+		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+
+		assertThat(service.confirm(USER, DECK, CARD, true).confirmed()).isTrue();
+		assertThat(service.generate(USER, DECK, CARD, Mode.NICKNAME, "darker", false, false).confirmed()).isFalse();
+	}
+
+	@Test
+	void confirmingNeedsAnExistingProxy() {
+		assertThatThrownBy(() -> service.confirm(USER, DECK, CARD, true)).isInstanceOf(ApiException.class);
+	}
+
+	@Test
+	void lessonsCanBeAddedAndRemovedButNotPastTheLimit() {
+		var memory = service.addLesson(USER, DECK, "one");
+		assertThat(memory.lessons()).extracting(Lesson::lesson).containsExactly("one");
+
+		memory = service.deleteLesson(USER, DECK, memory.lessons().get(0).id());
+		assertThat(memory.lessons()).isEmpty();
+
+		for (int i = 0; i < ProxyService.MAX_LESSONS; i++) {
+			service.addLesson(USER, DECK, "lesson " + i);
+		}
+		assertThatThrownBy(() -> service.addLesson(USER, DECK, "one too many")).isInstanceOf(ApiException.class);
+	}
+
+	@Test
+	void aStrangerCannotReadOrChangeTheArtMemory() {
+		assertThatThrownBy(() -> service.artMemory(STRANGER, DECK)).isInstanceOf(ApiException.class);
+		assertThatThrownBy(() -> service.saveArtRules(STRANGER, DECK, "x")).isInstanceOf(ApiException.class);
+	}
+
+	@Test
 	void firstGenerationCreatesTheTreatmentAndMakesItCurrent() {
 		Treatment treatment = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
 
@@ -169,8 +391,8 @@ class ProxyServiceTest {
 		Treatment refined = service.generate(USER, DECK, CARD, Mode.NICKNAME, "make the armor darker", false, false);
 
 		assertThat(llm.lastUser).contains("prompt 1").contains("make the armor darker");
-		assertThat(refined.current().prompt()).isEqualTo("prompt 2 --ar 5:7 --no text, watermark, signature");
-		assertThat(service.history(USER, DECK, CARD)).extracting(Generation::prompt).containsExactly("prompt 2 --ar 5:7 --no text, watermark, signature", "prompt 1 --ar 5:7 --no text, watermark, signature");
+		assertThat(refined.current().prompt()).isEqualTo("prompt 2. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
+		assertThat(service.history(USER, DECK, CARD)).extracting(Generation::prompt).containsExactly("prompt 2. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out", "prompt 1. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
 	}
 
 	@Test
@@ -188,7 +410,7 @@ class ProxyServiceTest {
 
 		Treatment back = service.setCurrent(USER, DECK, CARD, first.current().id());
 
-		assertThat(back.current().prompt()).isEqualTo("prompt 1 --ar 5:7 --no text, watermark, signature");
+		assertThat(back.current().prompt()).isEqualTo("prompt 1. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
 	}
 
 	@Test

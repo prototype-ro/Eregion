@@ -2,32 +2,25 @@ package io.eregion.proxy;
 
 import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
-import io.eregion.auth.User;
-import io.eregion.auth.UserRepository;
 import io.eregion.common.ApiException;
 import io.eregion.ratelimit.RateLimits;
 
 /**
- * Every call to the language model costs money. Accounts are free and quick to make, so only an account with a
- * confirmed email may spend it, each one stays inside its per-minute limit, and nothing is spent at all until the
- * operator turns the assistant on.
+ * Every call to the model runs on the server owner's own Claude subscription. So nothing runs until the operator turns
+ * the assistant on, only the allowed accounts with a confirmed email may use it, and each stays inside its per-minute limit.
  */
 @Component
 public class PaidModelGate {
 
-	private final UserRepository users;
+	private final AssistantAccess access;
 	private final RateLimits limits;
-	/** Off until the operator turns it on (EREGION_ASSISTANT_ENABLED), so a fresh deployment spends nothing. */
-	private final boolean enabled;
 
-	public PaidModelGate(UserRepository users, RateLimits limits, @Value("${eregion.assistant.enabled:false}") boolean enabled) {
-		this.users = users;
+	public PaidModelGate(AssistantAccess access, RateLimits limits) {
+		this.access = access;
 		this.limits = limits;
-		this.enabled = enabled;
 	}
 
 	/** Before an art prompt generation or chat turn. */
@@ -43,10 +36,14 @@ public class PaidModelGate {
 	}
 
 	private void requireAllowed(UUID userId) {
-		if (!enabled) {
+		var refusal = access.refusal(userId);
+		if (refusal == AssistantAccess.Refusal.OFF) {
 			throw new ApiException(HttpStatus.NOT_FOUND, "The writing assistant is not turned on for this server.");
 		}
-		if (!users.findById(userId).map(User::emailVerified).orElse(false)) {
+		if (refusal == AssistantAccess.Refusal.NOT_ALLOWED) {
+			throw new ApiException(HttpStatus.NOT_FOUND, "The writing assistant is not turned on for this account.");
+		}
+		if (refusal == AssistantAccess.Refusal.UNVERIFIED) {
 			throw ApiException.forbidden("Confirm your email to use the writing assistant.");
 		}
 	}

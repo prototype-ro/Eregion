@@ -420,8 +420,10 @@ export function StoryHero() {
       wallOrder.forEach((n, k) =>
         intro.push(gsap.fromTo(T[n], { a: 0, y: pos[n].y + 24 }, { a: 1, y: pos[n].y, duration: 0.7, delay: 0.35 + ((k % cols) + Math.floor(k / cols)) * 0.035, ease: "power3.out", onUpdate: touch })),
       );
-      intro.push(gsap.from(el.querySelectorAll(".opening h1, .opening .row > *"), { y: 28, autoAlpha: 0, duration: 0.8, stagger: 0.09, ease: "power3.out" }));
-      intro.push(gsap.from(wallcap, { autoAlpha: 0, duration: 0.6, delay: 1.2 }));
+      // fromTo, not from: in development React runs this effect twice, and a killed `from` leaves its start values
+      // behind, which the second run would read as the end state and leave the headline hidden.
+      intro.push(gsap.fromTo(el.querySelectorAll(".opening h1, .opening .row > *"), { y: 28, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.8, stagger: 0.09, ease: "power3.out" }));
+      intro.push(gsap.fromTo(wallcap, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.6, delay: 1.2 }));
       st = ScrollTrigger.create({
         trigger: el,
         start: "top top",

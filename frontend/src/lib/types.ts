@@ -36,6 +36,10 @@ export interface Card {
   imageArtCrop: string;
   /** legal, not_legal or banned in Commander, or unknown until read from Scryfall. */
   commanderLegality: string;
+  /** True when the card's second face is a picture of its own (transform and modal double-faced cards). */
+  hasBackFace?: boolean;
+  /** True for a card on Wizards' Game Changers list, which limits the brackets a deck can be in. */
+  gameChanger?: boolean;
   /** What the card does in a deck (Ramp, Removal, ...), or null when nothing is known about it. */
   role?: string | null;
   roleSource?: string | null;
@@ -129,6 +133,10 @@ export interface DeckCardLine {
   roleSource: string | null;
   /** The card's other roles. Informational: the stats and the groups only use the main one. */
   secondaryRoles: string[];
+  /** True when the card's second face is a picture of its own, so it can be turned over. Missing on old drafts. */
+  hasBackFace?: boolean;
+  /** True for a card on Wizards' Game Changers list. Missing on old drafts. */
+  gameChanger?: boolean;
 }
 
 export interface DeckStats {
@@ -559,6 +567,55 @@ export interface ProxyGeneration {
   character: ProxyCharacter;
   prompt: string;
   model: string;
+  /** The prompt split into parts, for editing one part alone. Null for prompts made before parts existed. */
+  parts: ProxyParts | null;
+}
+
+/** The prompt's sentence part, split in prompt order. The style line and the parameters are not parts. */
+export interface ProxyParts {
+  design: string;
+  pose: string;
+  setting: string;
+  light: string;
+  palette: string;
+  camera: string;
+}
+
+export const PROXY_PART_NAMES = ["design", "pose", "setting", "light", "palette", "camera"] as const;
+export type ProxyPartName = (typeof PROXY_PART_NAMES)[number];
+
+/** Three ways to stage a card, to pick from before a prompt is written. */
+export interface ProxyPitches {
+  moment: string;
+  subject: string;
+  pitches: string[];
+}
+
+/** A locked design for one character, reused on any card of the deck that shows them. */
+export interface ProxyLibraryCharacter {
+  id: string;
+  name: string;
+  race: string | null;
+  design: string;
+}
+
+/** What the generation should show beyond the card itself. */
+export interface ProxyDirection {
+  premise?: string;
+  character?: string;
+  race?: string;
+  /** A pitch the player picked (and maybe edited). It replaces the concept pass. */
+  concept?: string;
+  /** Up to three named colours the composition is built around. */
+  palette?: string[];
+  /** The colour of the field that fills most of the frame. */
+  background?: string;
+}
+
+export interface ProxyRenderReply {
+  treatment: ProxyTreatment;
+  diagnosis: string[];
+  lesson: string;
 }
 
 export interface ProxyTreatment {
@@ -567,6 +624,25 @@ export interface ProxyTreatment {
   mode: ProxyMode;
   currentGenerationId: string | null;
   current: ProxyGeneration | null;
+  /** The player approved the current generation as this card's design. Cleared when the current one changes. */
+  confirmed: boolean;
+}
+
+/** One lesson from an earlier render: what went wrong and the fix that worked. Sent with every generation of the deck. */
+export interface ProxyLesson {
+  id: string;
+  lesson: string;
+  createdAt: string;
+}
+
+/** What the deck remembers about its art: the player's standing rules and the lessons from earlier renders. */
+export interface ArtMemory {
+  rules: string | null;
+  lessons: ProxyLesson[];
+  /** The deck's character library. */
+  characters: ProxyLibraryCharacter[];
+  /** Rejection reasons given again and again across the deck's cards, offered as lessons. */
+  recurringReasons: string[];
 }
 
 export interface ProxyChatTurn {

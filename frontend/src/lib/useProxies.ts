@@ -2,24 +2,39 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import type { DeckLore, ProxyChatTurn, ProxyGeneration, ProxyMode, ProxyTreatment } from "./types";
+import type {
+  ArtMemory,
+  DeckLore,
+  ProxyChatTurn,
+  ProxyDirection,
+  ProxyGeneration,
+  ProxyMode,
+  ProxyParts,
+  ProxyPartName,
+  ProxyPitches,
+  ProxyRenderReply,
+  ProxyTreatment,
+} from "./types";
 
 /** The proxy treatments and lore of one deck, with the calls that change them. */
 export function useProxies(deckId: string) {
   const [treatments, setTreatments] = useState<ProxyTreatment[]>([]);
   const [lore, setLore] = useState<DeckLore>({ lore: null, mjParams: null });
+  const [memory, setMemory] = useState<ArtMemory>({ rules: null, lessons: [], characters: [], recurringReasons: [] });
   /** True when the last load succeeded. Until then the lists may be stale or empty, so callers should not act on them. */
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
-      const [list, text] = await Promise.all([
+      const [list, text, remembered] = await Promise.all([
         api<ProxyTreatment[]>(`/api/decks/${deckId}/proxies`),
         api<DeckLore>(`/api/decks/${deckId}/lore`),
+        api<ArtMemory>(`/api/decks/${deckId}/art-memory`),
       ]);
       setTreatments(list);
       setLore(text);
+      setMemory(remembered);
       setLoaded(true);
       setLoadError(null);
     } catch (err) {
@@ -46,6 +61,9 @@ export function useProxies(deckId: string) {
       loreOnly?: boolean,
       tier?: string,
       ignoreLore?: boolean,
+      premise?: string,
+      direction?: ProxyDirection,
+      reason?: string,
     ) => {
       const next = await api<ProxyTreatment>(`/api/decks/${deckId}/proxies/${cardId}/generate`, {
         method: "POST",
@@ -57,6 +75,13 @@ export function useProxies(deckId: string) {
           loreOnly: loreOnly ?? false,
           tier: tier || null,
           ignoreLore: ignoreLore ?? false,
+          premise: (direction?.premise ?? premise)?.trim() || null,
+          character: direction?.character?.trim() || null,
+          race: direction?.race?.trim() || null,
+          concept: direction?.concept?.trim() || null,
+          reason: reason?.trim() || null,
+          palette: direction?.palette?.length ? direction.palette : null,
+          background: direction?.background || null,
         },
       });
       put(next);
@@ -104,5 +129,127 @@ export function useProxies(deckId: string) {
     [deckId],
   );
 
-  return { treatments, lore, loaded, loadError, retry: reload, generate, history, chat, choose, saveParams };
+  /** Approves the card's current prompt as its design (or takes the approval back). Approved designs are reused on the deck's other cards. */
+  const confirm = useCallback(
+    async (cardId: string, confirmed: boolean) => {
+      const next = await api<ProxyTreatment>(`/api/decks/${deckId}/proxies/${cardId}/confirmed`, { method: "PUT", body: { confirmed } });
+      put(next);
+      return next;
+    },
+    [deckId, put],
+  );
+
+  const saveRules = useCallback(
+    async (rules: string) => {
+      setMemory(await api<ArtMemory>(`/api/decks/${deckId}/art-memory/rules`, { method: "PUT", body: { rules } }));
+    },
+    [deckId],
+  );
+
+  const addLesson = useCallback(
+    async (lesson: string) => {
+      setMemory(await api<ArtMemory>(`/api/decks/${deckId}/art-memory/lessons`, { method: "POST", body: { lesson } }));
+    },
+    [deckId],
+  );
+
+  const deleteLesson = useCallback(
+    async (lessonId: string) => {
+      setMemory(await api<ArtMemory>(`/api/decks/${deckId}/art-memory/lessons/${lessonId}`, { method: "DELETE" }));
+    },
+    [deckId],
+  );
+
+  /** Three pitches to pick from before a prompt is written. Nothing is saved. */
+  const pitches = useCallback(
+    (
+      cardId: string,
+      mode: ProxyMode,
+      options: { ignoreType: boolean; ignoreRulesText: boolean; loreOnly: boolean; ignoreLore: boolean; tier?: string; direction: ProxyDirection },
+    ) =>
+      api<ProxyPitches>(`/api/decks/${deckId}/proxies/${cardId}/pitches`, {
+        method: "POST",
+        body: {
+          mode,
+          ignoreType: options.ignoreType,
+          ignoreRulesText: options.ignoreRulesText,
+          loreOnly: options.loreOnly,
+          ignoreLore: options.ignoreLore,
+          tier: options.tier || null,
+          premise: options.direction.premise?.trim() || null,
+          character: options.direction.character?.trim() || null,
+          race: options.direction.race?.trim() || null,
+          palette: options.direction.palette?.length ? options.direction.palette : null,
+          background: options.direction.background || null,
+        },
+      }),
+    [deckId],
+  );
+
+  /** Saves the player's own edit of the prompt's parts as the new current prompt. No model call. */
+  const editParts = useCallback(
+    async (cardId: string, parts: ProxyParts) => {
+      const next = await api<ProxyTreatment>(`/api/decks/${deckId}/proxies/${cardId}/parts`, { method: "PUT", body: { parts } });
+      put(next);
+      return next;
+    },
+    [deckId, put],
+  );
+
+  const rewritePart = useCallback(
+    async (cardId: string, part: ProxyPartName, instruction: string) => {
+      const next = await api<ProxyTreatment>(`/api/decks/${deckId}/proxies/${cardId}/rewrite`, { method: "POST", body: { part, instruction } });
+      put(next);
+      return next;
+    },
+    [deckId, put],
+  );
+
+  /** Sends the Midjourney render to be judged against the current prompt; the fixed prompt becomes current. */
+  const render = useCallback(
+    async (cardId: string, mediaType: string, data: string) => {
+      const reply = await api<ProxyRenderReply>(`/api/decks/${deckId}/proxies/${cardId}/render`, { method: "POST", body: { mediaType, data } });
+      put(reply.treatment);
+      return reply;
+    },
+    [deckId, put],
+  );
+
+  const saveCharacter = useCallback(
+    async (name: string, race: string | null, design: string) => {
+      setMemory(await api<ArtMemory>(`/api/decks/${deckId}/art-memory/characters`, { method: "POST", body: { name, race, design } }));
+    },
+    [deckId],
+  );
+
+  const deleteCharacter = useCallback(
+    async (characterId: string) => {
+      setMemory(await api<ArtMemory>(`/api/decks/${deckId}/art-memory/characters/${characterId}`, { method: "DELETE" }));
+    },
+    [deckId],
+  );
+
+  return {
+    treatments,
+    lore,
+    memory,
+    loaded,
+    loadError,
+    retry: reload,
+    generate,
+    history,
+    chat,
+    choose,
+    saveParams,
+    confirm,
+    saveRules,
+    addLesson,
+    deleteLesson,
+    pitches,
+    editParts,
+    rewritePart,
+    render,
+    saveCharacter,
+    deleteCharacter,
+  };
 }

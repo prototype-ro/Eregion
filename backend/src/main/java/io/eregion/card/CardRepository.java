@@ -15,7 +15,9 @@ public class CardRepository {
 	private static final String COLUMNS = """
 			id, scryfall_id, name, mana_cost, mana_value, type_line, primary_type, colors, color_identity,
 			oracle_text, power, toughness, set_code, set_name, collector_number, rarity, artist, price_usd,
-			image_small, image_normal, image_art_crop, commander_legality,
+			image_small, image_normal, image_art_crop, commander_legality, has_back_face,
+			""" + io.eregion.analysis.BracketFlags.gameChangerSql("cards.name") + """
+			 AS game_changer,
 			""" + FunctionalTagSql.columns("cards.id") + "\n";
 
 	/** The card's name without apostrophes, straight or curly, for matching what people type. */
@@ -169,10 +171,11 @@ public class CardRepository {
 		return jdbc.sql("""
 				INSERT INTO cards (scryfall_id, name, mana_cost, mana_value, type_line, primary_type, colors,
 				                   color_identity, oracle_text, power, toughness, set_code, set_name, collector_number, rarity,
-				                   artist, price_usd, price_updated_at, image_small, image_normal, image_art_crop, commander_legality)
+				                   artist, price_usd, price_updated_at, image_small, image_normal, image_art_crop, commander_legality,
+				                   has_back_face)
 				VALUES (:scryfallId, :name, :manaCost, :manaValue, :typeLine, :primaryType, :colors,
 				        :colorIdentity, :oracleText, :power, :toughness, :setCode, :setName, :collectorNumber, :rarity,
-				        :artist, :priceUsd, now(), :imageSmall, :imageNormal, :imageArtCrop, :commanderLegality)
+				        :artist, :priceUsd, now(), :imageSmall, :imageNormal, :imageArtCrop, :commanderLegality, :hasBackFace)
 				ON CONFLICT (lower(name)) DO UPDATE SET
 				    scryfall_id = EXCLUDED.scryfall_id,
 				    mana_cost = EXCLUDED.mana_cost,
@@ -194,7 +197,8 @@ public class CardRepository {
 				    image_small = EXCLUDED.image_small,
 				    image_normal = EXCLUDED.image_normal,
 				    image_art_crop = EXCLUDED.image_art_crop,
-				    commander_legality = EXCLUDED.commander_legality
+				    commander_legality = EXCLUDED.commander_legality,
+				    has_back_face = EXCLUDED.has_back_face
 				RETURNING """ + " " + COLUMNS)
 				.param("scryfallId", card.scryfallId())
 				.param("name", card.name())
@@ -217,6 +221,7 @@ public class CardRepository {
 				.param("imageNormal", card.imageNormal())
 				.param("imageArtCrop", card.imageArtCrop())
 				.param("commanderLegality", card.commanderLegality())
+				.param("hasBackFace", card.hasBackFace())
 				.query(CardRepository::map)
 				.single();
 	}
@@ -234,10 +239,11 @@ public class CardRepository {
 		return jdbc.sql("""
 				INSERT INTO cards (scryfall_id, name, mana_cost, mana_value, type_line, primary_type, colors,
 				                   color_identity, oracle_text, power, toughness, set_code, set_name, collector_number, rarity,
-				                   artist, price_usd, price_updated_at, image_small, image_normal, image_art_crop, commander_legality)
+				                   artist, price_usd, price_updated_at, image_small, image_normal, image_art_crop, commander_legality,
+				                   has_back_face)
 				VALUES (:scryfallId, :name, :manaCost, :manaValue, :typeLine, :primaryType, :colors,
 				        :colorIdentity, :oracleText, :power, :toughness, :setCode, :setName, :collectorNumber, :rarity,
-				        :artist, :priceUsd, now(), :imageSmall, :imageNormal, :imageArtCrop, :commanderLegality)
+				        :artist, :priceUsd, now(), :imageSmall, :imageNormal, :imageArtCrop, :commanderLegality, :hasBackFace)
 				ON CONFLICT (lower(name)) DO UPDATE SET
 				    scryfall_id = EXCLUDED.scryfall_id,
 				    name = EXCLUDED.name,
@@ -260,7 +266,8 @@ public class CardRepository {
 				    image_small = EXCLUDED.image_small,
 				    image_normal = EXCLUDED.image_normal,
 				    image_art_crop = EXCLUDED.image_art_crop,
-				    commander_legality = EXCLUDED.commander_legality
+				    commander_legality = EXCLUDED.commander_legality,
+				    has_back_face = EXCLUDED.has_back_face
 				 WHERE cards.type_line LIKE 'Token%' AND EXCLUDED.type_line NOT LIKE 'Token%'
 				""")
 				.param("scryfallId", card.scryfallId())
@@ -284,6 +291,7 @@ public class CardRepository {
 				.param("imageNormal", card.imageNormal())
 				.param("imageArtCrop", card.imageArtCrop())
 				.param("commanderLegality", card.commanderLegality())
+				.param("hasBackFace", card.hasBackFace())
 				.update();
 	}
 
@@ -313,6 +321,21 @@ public class CardRepository {
 				rs.getString("commander_legality"),
 				rs.getString("role"),
 				rs.getString("role_source"),
-				FunctionalTagSql.secondary(rs));
+				FunctionalTagSql.secondary(rs),
+				rs.getBoolean("has_back_face"),
+				rs.getBoolean("game_changer"));
+	}
+
+	/**
+	 * Marks the named cards as having a back face of their own. The catalog load never changes a card it already has,
+	 * so this is how a card stored before the flag existed gets it. Returns how many rows changed.
+	 */
+	public int markBackFaces(java.util.Collection<String> names) {
+		if (names.isEmpty()) {
+			return 0;
+		}
+		return jdbc.sql("UPDATE cards SET has_back_face = true WHERE lower(name) IN (:names) AND NOT has_back_face")
+				.param("names", names.stream().map(name -> name.toLowerCase(java.util.Locale.ROOT)).toList())
+				.update();
 	}
 }
