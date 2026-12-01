@@ -7,11 +7,19 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-/** A server that never answers, but stops waiting when the request is aborted, as a real fetch does. */
+/**
+ * A server that never answers, but stops waiting when the request is aborted, as a real fetch does. Like a real open
+ * connection it keeps Node running meanwhile: AbortSignal.timeout's own timer does not, so on Node 22 the test run
+ * would end before the time limit fires.
+ */
 function neverAnswers(): typeof fetch {
   return ((_input: RequestInfo | URL, init?: RequestInit) =>
     new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      const openConnection = setTimeout(() => {}, 10_000);
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(openConnection);
+        reject(init.signal?.reason);
+      });
     })) as typeof fetch;
 }
 
