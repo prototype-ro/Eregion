@@ -32,12 +32,13 @@ public class PrintingService {
 
 	public List<Printing> forCard(UUID cardId) {
 		Card card = cards.findById(cardId).orElseThrow(() -> ApiException.notFound("Card"));
-		boolean stale = printings.lastFetched(cardId).map(at -> at.isBefore(Instant.now().minus(FRESH_FOR))).orElse(true);
+		boolean stale = printings.listFetchedAt(cardId).map(at -> at.isBefore(Instant.now().minus(FRESH_FOR))).orElse(true);
 		if (stale) {
 			try {
 				for (ScryfallCard found : scryfall.printings(card.name(), MAX_PRINTINGS)) {
 					printings.upsert(ScryfallMapper.toPrinting(found, cardId));
 				}
+				printings.markListFetched(cardId);
 			}
 			catch (RuntimeException ex) {
 				// Serve whatever is stored rather than failing the picker.

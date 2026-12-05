@@ -70,15 +70,23 @@ public class PrintingRepository {
 				.list();
 	}
 
-	/** When this card's printings were last fetched from Scryfall, or empty if never. */
-	public Optional<Instant> lastFetched(UUID cardId) {
-		return jdbc.sql("SELECT MAX(fetched_at) FROM card_printings WHERE card_id = :card")
+	/**
+	 * When this card's whole list of printings was last fetched from Scryfall, or empty if never. Not the newest stored
+	 * printing: single printings are stored and re-stamped on their own (price refresh, copied decks).
+	 */
+	public Optional<Instant> listFetchedAt(UUID cardId) {
+		return jdbc.sql("SELECT printings_fetched_at FROM cards WHERE id = :card")
 				.param("card", cardId)
 				.query((rs, n) -> rs.getTimestamp(1) == null ? null : rs.getTimestamp(1).toInstant())
 				.list()
 				.stream()
 				.filter(java.util.Objects::nonNull)
 				.findFirst();
+	}
+
+	/** Records that the card's whole list of printings was just fetched. */
+	public void markListFetched(UUID cardId) {
+		jdbc.sql("UPDATE cards SET printings_fetched_at = now() WHERE id = :card").param("card", cardId).update();
 	}
 
 	/** Printings that some deck has pinned and whose price is older than {@code hours} hours. */
