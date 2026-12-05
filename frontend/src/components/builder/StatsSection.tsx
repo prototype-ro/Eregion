@@ -1,5 +1,7 @@
 "use client";
 
+import { lineKey } from "@/lib/groups";
+import { entryName } from "@/lib/entries";
 import Link from "next/link";
 import { bracketSummary } from "@/lib/share";
 import { tokensNeeded } from "@/lib/tokens";
@@ -239,8 +241,8 @@ export function StatsSection({ deckId, stats, lines, saved, savedVersion, remove
                 ) : (
                   <ul>
                     {removed.map((line) => (
-                      <li key={`${line.cardId}|${line.board}`} className="flex justify-between py-2 text-[14px] text-muted line-through">
-                        <span>{line.name}</span>
+                      <li key={lineKey(line)} className="flex justify-between py-2 text-[14px] text-muted line-through">
+                        <span>{entryName(line.name, line.copy)}</span>
                         <span className="font-mono text-[12px]">{line.quantity > 1 ? `${line.quantity}x` : ""}</span>
                       </li>
                     ))}

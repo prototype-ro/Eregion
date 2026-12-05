@@ -46,6 +46,20 @@ const csvCell = (value: string | number) => {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
+/**
+ * A card's separate entries (each with art of its own) as other sites read them: one line per card, or per card and
+ * printing where the format names printings. Entries with the same printing, or with custom art, add up.
+ */
+function joined(list: DeckCardLine[], withPrinting: boolean): DeckCardLine[] {
+  const lines = new Map<string, DeckCardLine>();
+  for (const line of list) {
+    const key = withPrinting ? `${line.name}${printing(line)}` : line.name;
+    const seen = lines.get(key);
+    lines.set(key, seen ? { ...seen, quantity: seen.quantity + line.quantity } : line);
+  }
+  return [...lines.values()];
+}
+
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "deck";
 
 /**
@@ -70,19 +84,19 @@ export function exportDeck(lines: DeckCardLine[], format: ExportFormat, deckName
     ].join("\n");
     cards = count(rows);
   } else if (format === "mtgo") {
-    const main = of("main");
-    const sideboard = of("commander");
+    const main = joined(of("main"), false);
+    const sideboard = joined(of("commander"), false);
     text = [...main.map((line) => `${line.quantity} ${line.name}`), "", ...sideboard.map((line) => `SB: ${line.quantity} ${line.name}`)].join("\n").trim();
     cards = count(main) + count(sideboard);
   } else if (format === "arena") {
-    const commander = of("commander");
-    const main = of("main");
+    const commander = joined(of("commander"), true);
+    const main = joined(of("main"), true);
     const block = (title: string, list: DeckCardLine[]) => [title, ...list.map((line) => `${line.quantity} ${line.name}${printing(line)}`)].join("\n");
     text = [commander.length ? block("Commander", commander) : "", block("Deck", main)].filter(Boolean).join("\n\n");
     cards = count(commander) + count(main);
   } else {
     const withSets = format === "sets";
-    const sections = SECTION_TITLES.filter(([board]) => wanted(board)).map(([board, title]) => ({ title, list: of(board) })).filter((section) => section.list.length > 0);
+    const sections = SECTION_TITLES.filter(([board]) => wanted(board)).map(([board, title]) => ({ title, list: joined(of(board), withSets) })).filter((section) => section.list.length > 0);
     text = sections.map(({ title, list }) => [title, ...list.map((line) => `${line.quantity} ${line.name}${withSets ? printing(line) : ""}`)].join("\n")).join("\n\n");
     cards = sections.reduce((sum, section) => sum + count(section.list), 0);
   }

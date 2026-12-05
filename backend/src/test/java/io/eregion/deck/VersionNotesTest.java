@@ -15,7 +15,7 @@ import io.eregion.deck.DeckDtos.QuantityChange;
 class VersionNotesTest {
 
 	private static CardChange card(String name) {
-		return new CardChange(UUID.randomUUID(), name, "", 0, "Other", "main", 1);
+		return new CardChange(UUID.randomUUID(), name, "", 0, "Other", "main", 1, 1);
 	}
 
 	private static DeckDiff diff(List<CardChange> added, List<CardChange> removed, List<QuantityChange> changed) {

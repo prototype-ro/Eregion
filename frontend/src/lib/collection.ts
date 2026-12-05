@@ -20,16 +20,29 @@ export interface Need {
   each: number | null;
 }
 
-/** What the deck needs that the collection does not have: the commander and main board, basic lands never counted. */
+/**
+ * What the deck needs that the collection does not have: the commander and main board, basic lands never counted.
+ * A card's separate entries share the copies the player owns.
+ */
 export function shoppingList(lines: DeckCardLine[]): Need[] {
-  const needs = new Map<string, Need>();
+  const perCard = new Map<string, { name: string; quantity: number; owned: number; each: number | null }>();
   for (const line of lines) {
     if (line.board !== "commander" && line.board !== "main") continue;
-    const missing = line.quantity - line.owned;
+    const card = perCard.get(line.cardId);
+    perCard.set(
+      line.cardId,
+      card
+        ? { ...card, quantity: card.quantity + line.quantity, owned: Math.max(card.owned, line.owned) }
+        : { name: line.name, quantity: line.quantity, owned: line.owned, each: line.priceUsd },
+    );
+  }
+  const needs = new Map<string, Need>();
+  for (const card of perCard.values()) {
+    const missing = card.quantity - card.owned;
     if (missing <= 0) continue;
-    const known = needs.get(line.name);
+    const known = needs.get(card.name);
     if (known) known.copies += missing;
-    else needs.set(line.name, { name: line.name, copies: missing, each: line.priceUsd });
+    else needs.set(card.name, { name: card.name, copies: missing, each: card.each });
   }
   return [...needs.values()].sort((a, b) => (b.each ?? 0) * b.copies - (a.each ?? 0) * a.copies);
 }

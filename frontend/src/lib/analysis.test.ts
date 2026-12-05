@@ -86,3 +86,11 @@ test("whole turns drop the decimal", () => {
   assert.equal(turnLabel(6), "6");
   assert.equal(turnLabel(6.8), "6.8");
 });
+
+test("a card's separate entries are one card to the analysis", () => {
+  const request = analysisRequest([line("n", "main", 2), { ...line("n", "main", 1), copy: 2 }, line("s", "main")]);
+  assert.deepEqual(request.cards, [
+    { cardId: "n", board: "main", quantity: 3 },
+    { cardId: "s", board: "main", quantity: 1 },
+  ]);
+});

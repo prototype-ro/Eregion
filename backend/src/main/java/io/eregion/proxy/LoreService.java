@@ -77,10 +77,10 @@ public class LoreService {
 		return prompts.turn(renderDigest(doc), bounded, message);
 	}
 
-	public Verdict check(UUID userId, UUID deckId, UUID cardId) {
+	public Verdict check(UUID userId, UUID deckId, UUID cardId, int copy) {
 		owned(deckId, userId);
 		Card card = cards.findById(cardId).orElseThrow(() -> ApiException.notFound("Card"));
-		Draft current = proxies.treatment(deckId, cardId).map(LoreService::draftOf).orElse(null);
+		Draft current = proxies.treatment(deckId, cardId, copy).map(LoreService::draftOf).orElse(null);
 		return prompts.check(renderDigest(repository.loreDoc(deckId)), facts(card), current);
 	}
 

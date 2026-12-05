@@ -83,9 +83,18 @@ export default function PublicDeckPage() {
         body: {
           name: `${detail.deck.name} (copy)`.slice(0, 80),
           note: `Copied from ${detail.deck.ownerName}'s deck, version ${detail.deck.versionNumber}`,
-          cards: detail.cards
-            .filter((line) => line.board === "commander" || line.board === "main")
-            .map((line) => ({ cardId: line.cardId, quantity: line.quantity, board: line.board, tags: line.tags })),
+          // The copy takes no art, so a card's separate entries become one line again.
+          cards: [
+            ...detail.cards
+              .filter((line) => line.board === "commander" || line.board === "main")
+              .reduce((joined, line) => {
+                const key = `${line.cardId}|${line.board}`;
+                const seen = joined.get(key);
+                joined.set(key, seen ? { ...seen, quantity: Math.min(99, seen.quantity + line.quantity) } : { cardId: line.cardId, quantity: line.quantity, board: line.board, tags: line.tags });
+                return joined;
+              }, new Map<string, { cardId: string; quantity: number; board: string; tags: string[] }>())
+              .values(),
+          ],
         },
       });
       router.push(`/decks/${deck.id}`);

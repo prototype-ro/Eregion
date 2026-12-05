@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { entryName } from "@/lib/entries";
 import { exploreCommanderUrl } from "@/lib/links";
 import { canLead } from "@/lib/legality";
 import type { Board, DeckCardLine } from "@/lib/types";
@@ -16,6 +17,8 @@ interface Props {
   onClose: () => void;
   onPeek: (line: DeckCardLine) => void;
   onPrinting: (line: DeckCardLine) => void;
+  /** Adds the card again as an entry of its own, which can have art of its own. */
+  onSeparateCopy: (line: DeckCardLine) => void;
   onTags: (line: DeckCardLine) => void;
   onQuantity: (line: DeckCardLine, delta: number) => void;
   onMove: (line: DeckCardLine, board: Board) => void;
@@ -42,7 +45,7 @@ const MOVES: Array<[Board, string]> = [
 ];
 
 /** The quick menu for a card, opened from its three dots or by right-clicking it. */
-export function CardMenu({ target, onClose, onPeek, onPrinting, onTags, onQuantity, onMove, onSetCommander, onSetBackground, onSetPartner, onHistory, onProxy, onSetLore, onRemove, onNotify }: Props) {
+export function CardMenu({ target, onClose, onPeek, onPrinting, onSeparateCopy, onTags, onQuantity, onMove, onSetCommander, onSetBackground, onSetPartner, onHistory, onProxy, onSetLore, onRemove, onNotify }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   /** The control that opened the menu, so Escape can hand focus back to it instead of dropping it on the page. */
   const opener = useRef<HTMLElement | null>(null);
@@ -113,7 +116,7 @@ export function CardMenu({ target, onClose, onPeek, onPrinting, onTags, onQuanti
       style={{ left: position.left, top: position.top }}
       onContextMenu={(event) => event.preventDefault()}
     >
-      <p className="truncate px-3.5 pt-2 pb-1.5 font-mono text-xs text-muted">{line.name}</p>
+      <p className="truncate px-3.5 pt-2 pb-1.5 font-mono text-xs text-muted">{entryName(line.name, line.copy)}</p>
 
       <button role="menuitem" className={item} onClick={act(() => onPeek(line))}>
         Show all details
@@ -123,6 +126,9 @@ export function CardMenu({ target, onClose, onPeek, onPrinting, onTags, onQuanti
         <kbd className="rounded-md border border-line px-1.5 font-mono text-xs text-muted" aria-label="shortcut: P">
           P
         </kbd>
+      </button>
+      <button role="menuitem" className={item} onClick={act(() => onSeparateCopy(line))}>
+        Add a separate copy
       </button>
       <button role="menuitem" className={item} onClick={act(() => onTags(line))}>
         Edit tags

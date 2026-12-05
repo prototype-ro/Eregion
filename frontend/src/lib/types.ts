@@ -137,6 +137,8 @@ export interface DeckCardLine {
   hasBackFace?: boolean;
   /** True for a card on Wizards' Game Changers list. Missing on old drafts. */
   gameChanger?: boolean;
+  /** Which entry of the card this is: 1, or 2 and up for further entries with art of their own. Missing (1) on old drafts. */
+  copy?: number;
 }
 
 export interface DeckStats {
@@ -219,6 +221,8 @@ export interface CardChange {
   primaryType: string;
   board: Board;
   quantity: number;
+  /** Which entry of the card: 1, or 2 and up for its further entries. */
+  copy?: number;
 }
 
 export interface QuantityChange {
@@ -227,6 +231,7 @@ export interface QuantityChange {
   board: Board;
   from: number;
   to: number;
+  copy?: number;
 }
 
 export interface StatsChange {
@@ -292,6 +297,7 @@ export interface PrintingChange {
   board: Board;
   from: string;
   to: string;
+  copy?: number;
 }
 
 export interface TagChange {
@@ -300,6 +306,7 @@ export interface TagChange {
   board: Board;
   added: string[];
   removed: string[];
+  copy?: number;
 }
 
 /** Art a player uploaded for a card, such as a proxy. Only they can use it, and only for that card. */
@@ -326,6 +333,7 @@ export interface MergeConflict {
   base: MergeSide;
   ours: MergeSide;
   theirs: MergeSide;
+  copy?: number;
 }
 
 export interface MergePreview {
@@ -339,13 +347,14 @@ export interface MergePreview {
   conflicts: MergeConflict[];
 }
 
-/** One card on one board in one version of a deck. */
+/** One entry of a card in one version of a deck. */
 export interface CardAppearance {
   versionNumber: number;
   board: Board;
   quantity: number;
   printing: string;
   tags: string[];
+  copy?: number;
 }
 
 /** How far a branch is from main. ahead and behind count versions, like git. */
@@ -626,6 +635,8 @@ export interface ProxyTreatment {
   current: ProxyGeneration | null;
   /** The player approved the current generation as this card's design. Cleared when the current one changes. */
   confirmed: boolean;
+  /** Which entry of the card the thread is for: 1, or 2 and up for its further entries. */
+  copy?: number;
 }
 
 /** One lesson from an earlier render: what went wrong and the fix that worked. Sent with every generation of the deck. */

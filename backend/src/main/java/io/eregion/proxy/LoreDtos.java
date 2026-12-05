@@ -56,7 +56,7 @@ public final class LoreDtos {
 	}
 
 	/** Which card to check against the locked lore. The card and its current treatment are read server side. */
-	public record CheckRequest(@NotNull UUID cardId) {
+	public record CheckRequest(@NotNull UUID cardId, @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(99) Integer copy) {
 	}
 
 	/** One message in the conversation so far, oldest first. */

@@ -66,7 +66,7 @@ public class LoreController {
 	public Verdict check(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @Valid @RequestBody CheckRequest request) {
 		UUID userId = CurrentUser.id(jwt);
 		gate.lore(userId);
-		return service.check(userId, deckId, request.cardId());
+		return service.check(userId, deckId, request.cardId(), request.copy() == null ? 1 : request.copy());
 	}
 
 	/** Each turn is a paid call to the language model. */

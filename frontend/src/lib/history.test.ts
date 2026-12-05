@@ -59,3 +59,12 @@ test("a card that was never in the deck has no history", () => {
   assert.deepEqual(history.events, []);
   assert.equal(history.firstAdded, null);
 });
+
+test("a card's further entries are told apart from its first", () => {
+  const first = { versionNumber: 1, board: "main" as const, quantity: 2, printing: "ltr 100", tags: [] };
+  const second = { ...first, quantity: 1, printing: "Custom: Khamul", copy: 2 };
+
+  assert.deepEqual(describeChange([first], [first, second]), ["added to the mainboard as #2"]);
+  assert.deepEqual(describeChange([first, second], [first, { ...second, quantity: 2 }]), ["#2: 1 copy to 2 copies"]);
+  assert.deepEqual(describeChange([first, second], [first, { ...second, printing: "Custom: Witch-king" }]), ["#2: printing CUSTOM: KHAMUL to CUSTOM: WITCH-KING"]);
+});

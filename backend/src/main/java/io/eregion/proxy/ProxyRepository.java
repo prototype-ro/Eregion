@@ -64,7 +64,7 @@ public class ProxyRepository {
 	/** Every treatment of the deck with its current generation. */
 	public List<Treatment> treatments(UUID deckId) {
 		return jdbc.sql("""
-				SELECT t.id, t.card_id, t.mode, t.current_generation_id, t.confirmed_at, %s
+				SELECT t.id, t.card_id, t.copy, t.mode, t.current_generation_id, t.confirmed_at, %s
 				  FROM proxy_treatments t
 				  LEFT JOIN proxy_generations g ON g.id = t.current_generation_id
 				 WHERE t.deck_id = :deck
@@ -75,35 +75,36 @@ public class ProxyRepository {
 				.list();
 	}
 
-	public Optional<Treatment> treatment(UUID deckId, UUID cardId) {
+	/** The thread of one entry of a card in the deck. */
+	public Optional<Treatment> treatment(UUID deckId, UUID cardId, int copy) {
 		return jdbc.sql("""
-				SELECT t.id, t.card_id, t.mode, t.current_generation_id, t.confirmed_at, %s
+				SELECT t.id, t.card_id, t.copy, t.mode, t.current_generation_id, t.confirmed_at, %s
 				  FROM proxy_treatments t
 				  LEFT JOIN proxy_generations g ON g.id = t.current_generation_id
-				 WHERE t.deck_id = :deck AND t.card_id = :card
+				 WHERE t.deck_id = :deck AND t.card_id = :card AND t.copy = :copy
 				""".formatted(GENERATION_COLUMNS))
-				.param("deck", deckId).param("card", cardId)
+				.param("deck", deckId).param("card", cardId).param("copy", copy)
 				.query(ProxyRepository::treatment)
 				.optional();
 	}
 
 	/** Stores a finished generation and makes it current, all or nothing. Returns the generation id. */
 	@Transactional
-	public UUID record(UUID deckId, UUID cardId, Mode mode, String instruction, Draft draft, String model) {
-		UUID treatmentId = upsertTreatment(deckId, cardId, mode);
+	public UUID record(UUID deckId, UUID cardId, int copy, Mode mode, String instruction, Draft draft, String model) {
+		UUID treatmentId = upsertTreatment(deckId, cardId, copy, mode);
 		UUID generationId = insertGeneration(treatmentId, instruction, draft, model);
 		setCurrent(treatmentId, generationId);
 		return generationId;
 	}
 
-	/** Creates the treatment for a card, or switches its mode. Returns its id. */
-	public UUID upsertTreatment(UUID deckId, UUID cardId, Mode mode) {
+	/** Creates the treatment for an entry of a card, or switches its mode. Returns its id. */
+	public UUID upsertTreatment(UUID deckId, UUID cardId, int copy, Mode mode) {
 		return jdbc.sql("""
-				INSERT INTO proxy_treatments (deck_id, card_id, mode) VALUES (:deck, :card, :mode)
-				ON CONFLICT (deck_id, card_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = now()
+				INSERT INTO proxy_treatments (deck_id, card_id, copy, mode) VALUES (:deck, :card, :copy, :mode)
+				ON CONFLICT (deck_id, card_id, copy) DO UPDATE SET mode = EXCLUDED.mode, updated_at = now()
 				RETURNING id
 				""")
-				.param("deck", deckId).param("card", cardId).param("mode", mode.name())
+				.param("deck", deckId).param("card", cardId).param("copy", copy).param("mode", mode.name())
 				.query(UUID.class).single();
 	}
 
@@ -160,21 +161,21 @@ public class ProxyRepository {
 		return jdbc.sql("DELETE FROM proxy_lessons WHERE id = :id AND deck_id = :deck").param("id", lessonId).param("deck", deckId).update() > 0;
 	}
 
-	/** Adds one entry to a card's thread. */
-	public void addNote(UUID deckId, UUID cardId, String kind, String note, String prompt) {
-		jdbc.sql("INSERT INTO proxy_card_notes (deck_id, card_id, kind, note, prompt) VALUES (:deck, :card, :kind, :note, :prompt)")
-				.param("deck", deckId).param("card", cardId).param("kind", kind).param("note", note.strip()).param("prompt", prompt).update();
+	/** Adds one entry to the thread of an entry of a card. */
+	public void addNote(UUID deckId, UUID cardId, int copy, String kind, String note, String prompt) {
+		jdbc.sql("INSERT INTO proxy_card_notes (deck_id, card_id, copy, kind, note, prompt) VALUES (:deck, :card, :copy, :kind, :note, :prompt)")
+				.param("deck", deckId).param("card", cardId).param("copy", copy).param("kind", kind).param("note", note.strip()).param("prompt", prompt).update();
 	}
 
-	/** The card's thread, oldest first, its last {@code limit} entries. */
-	public List<CardNote> notes(UUID deckId, UUID cardId, int limit) {
+	/** The thread of an entry of a card, oldest first, its last {@code limit} entries. */
+	public List<CardNote> notes(UUID deckId, UUID cardId, int copy, int limit) {
 		return jdbc.sql("""
 				SELECT kind, note, prompt, created_at FROM (
 				  SELECT kind, note, prompt, created_at FROM proxy_card_notes
-				   WHERE deck_id = :deck AND card_id = :card ORDER BY created_at DESC LIMIT :limit) recent
+				   WHERE deck_id = :deck AND card_id = :card AND copy = :copy ORDER BY created_at DESC LIMIT :limit) recent
 				 ORDER BY created_at
 				""")
-				.param("deck", deckId).param("card", cardId).param("limit", limit)
+				.param("deck", deckId).param("card", cardId).param("copy", copy).param("limit", limit)
 				.query((rs, n) -> new CardNote(rs.getString("kind"), rs.getString("note"), rs.getString("prompt"), rs.getTimestamp("created_at").toInstant()))
 				.list();
 	}
@@ -210,18 +211,21 @@ public class ProxyRepository {
 		return jdbc.sql("DELETE FROM proxy_characters WHERE id = :id AND deck_id = :deck").param("id", characterId).param("deck", deckId).update() > 0;
 	}
 
-	/** Designs the player approved on the deck's other cards, newest first, at most {@code limit}. */
-	public List<Design> designs(UUID deckId, UUID exceptCardId, int limit) {
+	/**
+	 * Designs the player approved on the deck's other cards, newest first, at most {@code limit}. The card's other entries
+	 * count as other cards, so a second Nazgul knows what the first one looks like.
+	 */
+	public List<Design> designs(UUID deckId, UUID exceptCardId, int exceptCopy, int limit) {
 		return jdbc.sql("""
 				SELECT c.name, g.nickname, g.character_json, g.prompt
 				  FROM proxy_treatments t
 				  JOIN cards c ON c.id = t.card_id
 				  JOIN proxy_generations g ON g.id = t.current_generation_id
-				 WHERE t.deck_id = :deck AND t.card_id <> :card AND t.confirmed_at IS NOT NULL
+				 WHERE t.deck_id = :deck AND NOT (t.card_id = :card AND t.copy = :copy) AND t.confirmed_at IS NOT NULL
 				 ORDER BY t.confirmed_at DESC
 				 LIMIT :limit
 				""")
-				.param("deck", deckId).param("card", exceptCardId).param("limit", limit)
+				.param("deck", deckId).param("card", exceptCardId).param("copy", exceptCopy).param("limit", limit)
 				.query((rs, n) -> new Design(rs.getString("name"), rs.getString("nickname"), readCharacter(rs.getString("character_json")).who(),
 						rs.getString("prompt")))
 				.list();
@@ -240,17 +244,17 @@ public class ProxyRepository {
 				.list();
 	}
 
-	/** What the deck's other cards already have, for the model's context. */
-	public List<Pick> picks(UUID deckId, UUID exceptCardId) {
+	/** What the deck's other cards (and the card's other entries) already have, for the model's context. */
+	public List<Pick> picks(UUID deckId, UUID exceptCardId, int exceptCopy) {
 		return jdbc.sql("""
 				SELECT c.name, g.nickname, g.character_json, g.prompt, g.parts_json
 				  FROM proxy_treatments t
 				  JOIN cards c ON c.id = t.card_id
 				  JOIN proxy_generations g ON g.id = t.current_generation_id
-				 WHERE t.deck_id = :deck AND t.card_id <> :card
+				 WHERE t.deck_id = :deck AND NOT (t.card_id = :card AND t.copy = :copy)
 				 ORDER BY t.created_at
 				""")
-				.param("deck", deckId).param("card", exceptCardId)
+				.param("deck", deckId).param("card", exceptCardId).param("copy", exceptCopy)
 				.query((rs, n) -> {
 					Character character = readCharacter(rs.getString("character_json"));
 					String parts = rs.getString("parts_json");
@@ -266,7 +270,7 @@ public class ProxyRepository {
 	private static Treatment treatment(ResultSet rs, int n) throws SQLException {
 		UUID current = rs.getObject("current_generation_id", UUID.class);
 		return new Treatment(rs.getObject("id", UUID.class), rs.getObject("card_id", UUID.class), Mode.valueOf(rs.getString("mode")), current,
-				current == null ? null : generation(rs), rs.getTimestamp("confirmed_at") != null);
+				current == null ? null : generation(rs), rs.getTimestamp("confirmed_at") != null, rs.getInt("copy"));
 	}
 
 	private static Generation generation(ResultSet rs) throws SQLException {

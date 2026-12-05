@@ -27,6 +27,8 @@ import io.eregion.proxy.ProxyDtos.Treatment;
 @Service
 public class ProxyService {
 
+	/** A card's entries in a deck are numbered from 1; a thread belongs to one of them. */
+	static final int MAX_COPY = 99;
 	/** A deck keeps at most this many lessons; past it the player prunes the list first. */
 	static final int MAX_LESSONS = 60;
 	/** Approved designs sent with a generation, newest first. */
@@ -77,39 +79,39 @@ public class ProxyService {
 	 * Asks the model for a new generation and makes it the current one. With an instruction and an earlier result, the earlier result
 	 * is sent along so the model changes only what was asked. Nothing is written when the model fails.
 	 */
-	public Treatment generate(UUID userId, UUID deckId, UUID cardId, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText) {
-		return generate(userId, deckId, cardId, mode, instruction, ignoreType, ignoreRulesText, false);
+	public Treatment generate(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText) {
+		return generate(userId, deckId, cardId, copy, mode, instruction, ignoreType, ignoreRulesText, false);
 	}
 
-	public Treatment generate(UUID userId, UUID deckId, UUID cardId, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
+	public Treatment generate(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
 			boolean loreOnly) {
-		return generate(userId, deckId, cardId, mode, instruction, ignoreType, ignoreRulesText, loreOnly, null);
+		return generate(userId, deckId, cardId, copy, mode, instruction, ignoreType, ignoreRulesText, loreOnly, null);
 	}
 
-	public Treatment generate(UUID userId, UUID deckId, UUID cardId, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
+	public Treatment generate(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
 			boolean loreOnly, String tier) {
-		return generate(userId, deckId, cardId, mode, instruction, ignoreType, ignoreRulesText, loreOnly, tier, false);
+		return generate(userId, deckId, cardId, copy, mode, instruction, ignoreType, ignoreRulesText, loreOnly, tier, false);
 	}
 
-	public Treatment generate(UUID userId, UUID deckId, UUID cardId, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
+	public Treatment generate(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
 			boolean loreOnly, String tier, boolean ignoreLore) {
-		return generate(userId, deckId, cardId, mode, instruction, ignoreType, ignoreRulesText, loreOnly, tier, ignoreLore, null);
+		return generate(userId, deckId, cardId, copy, mode, instruction, ignoreType, ignoreRulesText, loreOnly, tier, ignoreLore, null);
 	}
 
 	/**
 	 * @param premise what the player wants the card to show ("a dark Thranduil"), or null to let the deck decide. It is kept in the
 	 *        history as the generation's instruction when there is no refine instruction.
 	 */
-	public Treatment generate(UUID userId, UUID deckId, UUID cardId, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
+	public Treatment generate(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
 			boolean loreOnly, String tier, boolean ignoreLore, String premise) {
-		return generate(userId, deckId, cardId, mode, instruction, ignoreType, ignoreRulesText, loreOnly, tier, ignoreLore, Direction.premise(premise), null);
+		return generate(userId, deckId, cardId, copy, mode, instruction, ignoreType, ignoreRulesText, loreOnly, tier, ignoreLore, Direction.premise(premise), null);
 	}
 
 	/**
 	 * @param direction premise, chosen character and race, and a pitch the player picked (which replaces the concept pass)
 	 * @param reason why the player turned down the current result, kept in the card's thread with that result's prompt
 	 */
-	public Treatment generate(UUID userId, UUID deckId, UUID cardId, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
+	public Treatment generate(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, String instruction, boolean ignoreType, boolean ignoreRulesText,
 			boolean loreOnly, String tier, boolean ignoreLore, Direction direction, String reason) {
 		owned(deckId, userId);
 		Direction asked = direction == null ? Direction.NONE : direction;
@@ -117,32 +119,32 @@ public class ProxyService {
 		Card card = cards.findById(cardId).orElseThrow(() -> ApiException.notFound("Card"));
 		Lore lore = repository.lore(deckId);
 
-		Draft previous = repository.treatment(deckId, cardId)
+		Draft previous = repository.treatment(deckId, cardId, copy)
 				.map(Treatment::current)
 				.map(g -> g == null ? null : new Draft(g.nickname(), g.character(), g.prompt()))
 				.orElse(null);
 
 		if (present(reason) && previous != null) {
-			repository.addNote(deckId, cardId, "REJECT", reason, previous.prompt());
+			repository.addNote(deckId, cardId, copy, "REJECT", reason, previous.prompt());
 		}
 		String effectiveLore = ignoreLore ? "" : lore.lore();
-		Draft draft = prompts.generate(effectiveLore, facts(card), mode, repository.picks(deckId, cardId), previous, instruction, ignoreType,
-				ignoreRulesText, loreOnly && !ignoreLore, ignoreLore ? null : tier, memory(deckId, cardId, ignoreLore), asked);
+		Draft draft = prompts.generate(effectiveLore, facts(card), mode, repository.picks(deckId, cardId, copy), previous, instruction, ignoreType,
+				ignoreRulesText, loreOnly && !ignoreLore, ignoreLore ? null : tier, memory(deckId, cardId, copy, ignoreLore), asked);
 
 		String asking = asking(asked);
 		if (present(instruction)) {
-			repository.addNote(deckId, cardId, "REFINE", instruction, null);
+			repository.addNote(deckId, cardId, copy, "REFINE", instruction, null);
 		}
 		if (present(asking)) {
-			repository.addNote(deckId, cardId, "PREMISE", asking, null);
+			repository.addNote(deckId, cardId, copy, "PREMISE", asking, null);
 		}
 		if (present(asked.concept())) {
-			repository.addNote(deckId, cardId, "PITCH", asked.concept(), null);
+			repository.addNote(deckId, cardId, copy, "PITCH", asked.concept(), null);
 		}
 		String recorded = present(instruction) ? instruction : present(asked.concept()) ? "Pitch: " + asked.concept().strip()
 				: present(asking) ? asking : instruction;
-		repository.record(deckId, cardId, mode, recorded, draft, llm.modelName());
-		return repository.treatment(deckId, cardId).orElseThrow();
+		repository.record(deckId, cardId, copy, mode, recorded, draft, llm.modelName());
+		return repository.treatment(deckId, cardId, copy).orElseThrow();
 	}
 
 	/** What the player asked the card to show, in one line for the history and the thread, or null. */
@@ -162,51 +164,51 @@ public class ProxyService {
 	}
 
 	/** Three pitches for the card, from the same context a generation gets. Nothing is saved. */
-	public Pitches pitches(UUID userId, UUID deckId, UUID cardId, Mode mode, boolean ignoreType, boolean ignoreRulesText, boolean loreOnly,
+	public Pitches pitches(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, boolean ignoreType, boolean ignoreRulesText, boolean loreOnly,
 			boolean ignoreLore, String tier, Direction direction) {
 		owned(deckId, userId);
 		Card card = cards.findById(cardId).orElseThrow(() -> ApiException.notFound("Card"));
 		String effectiveLore = ignoreLore ? "" : repository.lore(deckId).lore();
-		return prompts.pitches(effectiveLore, facts(card), mode, repository.picks(deckId, cardId), ignoreType, ignoreRulesText, loreOnly && !ignoreLore,
-				ignoreLore ? null : tier, memory(deckId, cardId, ignoreLore), direction);
+		return prompts.pitches(effectiveLore, facts(card), mode, repository.picks(deckId, cardId, copy), ignoreType, ignoreRulesText, loreOnly && !ignoreLore,
+				ignoreLore ? null : tier, memory(deckId, cardId, copy, ignoreLore), direction);
 	}
 
 	/** Saves the player's own edit of the prompt's parts as a new current generation. No model call. */
-	public Treatment editParts(UUID userId, UUID deckId, UUID cardId, Parts parts) {
+	public Treatment editParts(UUID userId, UUID deckId, UUID cardId, int copy, Parts parts) {
 		owned(deckId, userId);
-		Treatment treatment = repository.treatment(deckId, cardId).orElseThrow(() -> ApiException.notFound("Proxy"));
+		Treatment treatment = repository.treatment(deckId, cardId, copy).orElseThrow(() -> ApiException.notFound("Proxy"));
 		Generation current = currentOf(treatment);
 		String prompt = ProxyPromptService.assemble(parts, current.prompt());
-		repository.addNote(deckId, cardId, "EDIT", "edited the prompt's parts by hand", current.prompt());
-		repository.record(deckId, cardId, treatment.mode(), "Edited by hand", new Draft(current.nickname(), current.character(), prompt, parts),
+		repository.addNote(deckId, cardId, copy, "EDIT", "edited the prompt's parts by hand", current.prompt());
+		repository.record(deckId, cardId, copy, treatment.mode(), "Edited by hand", new Draft(current.nickname(), current.character(), prompt, parts),
 				current.model());
-		return repository.treatment(deckId, cardId).orElseThrow();
+		return repository.treatment(deckId, cardId, copy).orElseThrow();
 	}
 
 	/** Has the model rewrite one part of the current prompt by the player's instruction, keeping the other parts. */
-	public Treatment rewritePart(UUID userId, UUID deckId, UUID cardId, String part, String instruction) {
+	public Treatment rewritePart(UUID userId, UUID deckId, UUID cardId, int copy, String part, String instruction) {
 		owned(deckId, userId);
 		Card card = cards.findById(cardId).orElseThrow(() -> ApiException.notFound("Card"));
-		Treatment treatment = repository.treatment(deckId, cardId).orElseThrow(() -> ApiException.notFound("Proxy"));
+		Treatment treatment = repository.treatment(deckId, cardId, copy).orElseThrow(() -> ApiException.notFound("Proxy"));
 		Generation current = currentOf(treatment);
 		if (current.parts() == null) {
 			throw ApiException.badRequest("This prompt was made before prompts came in parts. Generate again to get one you can edit part by part.");
 		}
 		Draft draft = new Draft(current.nickname(), current.character(), current.prompt(), current.parts());
-		String text = prompts.rewritePart(repository.lore(deckId).lore(), facts(card), treatment.mode(), memory(deckId, cardId, false), draft,
+		String text = prompts.rewritePart(repository.lore(deckId).lore(), facts(card), treatment.mode(), memory(deckId, cardId, copy, false), draft,
 				current.parts(), part, instruction);
 		Parts parts = current.parts().with(part, text);
-		repository.addNote(deckId, cardId, "REFINE", "rewrite the " + part + ": " + instruction, null);
-		repository.record(deckId, cardId, treatment.mode(), "Rewrote the " + part + ": " + instruction,
+		repository.addNote(deckId, cardId, copy, "REFINE", "rewrite the " + part + ": " + instruction, null);
+		repository.record(deckId, cardId, copy, treatment.mode(), "Rewrote the " + part + ": " + instruction,
 				new Draft(current.nickname(), current.character(), ProxyPromptService.assemble(parts, current.prompt()), parts), llm.modelName());
-		return repository.treatment(deckId, cardId).orElseThrow();
+		return repository.treatment(deckId, cardId, copy).orElseThrow();
 	}
 
 	/** Judges the player's render against the current prompt, keeps what it taught in the card's thread, and makes the fixed prompt current. */
-	public RenderReply render(UUID userId, UUID deckId, UUID cardId, String mediaType, String base64) {
+	public RenderReply render(UUID userId, UUID deckId, UUID cardId, int copy, String mediaType, String base64) {
 		owned(deckId, userId);
 		Card card = cards.findById(cardId).orElseThrow(() -> ApiException.notFound("Card"));
-		Treatment treatment = repository.treatment(deckId, cardId).orElseThrow(() -> ApiException.notFound("Proxy"));
+		Treatment treatment = repository.treatment(deckId, cardId, copy).orElseThrow(() -> ApiException.notFound("Proxy"));
 		Generation current = currentOf(treatment);
 		byte[] image;
 		try {
@@ -218,12 +220,12 @@ public class ProxyService {
 		if (image.length == 0 || image.length > MAX_RENDER_BYTES) {
 			throw ApiException.badRequest("The image must be at most 10 MB.");
 		}
-		var result = prompts.render(repository.lore(deckId).lore(), facts(card), treatment.mode(), repository.picks(deckId, cardId),
-				memory(deckId, cardId, false), new Draft(current.nickname(), current.character(), current.prompt(), current.parts()), image, mediaType);
+		var result = prompts.render(repository.lore(deckId).lore(), facts(card), treatment.mode(), repository.picks(deckId, cardId, copy),
+				memory(deckId, cardId, copy, false), new Draft(current.nickname(), current.character(), current.prompt(), current.parts()), image, mediaType);
 		String found = result.diagnosis().isEmpty() ? "no clear cause named" : String.join("; ", result.diagnosis());
-		repository.addNote(deckId, cardId, "RENDER", found, current.prompt());
-		repository.record(deckId, cardId, treatment.mode(), "Fixed from the render: " + found, result.draft(), llm.modelName());
-		return new RenderReply(repository.treatment(deckId, cardId).orElseThrow(), result.diagnosis(), result.lesson());
+		repository.addNote(deckId, cardId, copy, "RENDER", found, current.prompt());
+		repository.record(deckId, cardId, copy, treatment.mode(), "Fixed from the render: " + found, result.draft(), llm.modelName());
+		return new RenderReply(repository.treatment(deckId, cardId, copy).orElseThrow(), result.diagnosis(), result.lesson());
 	}
 
 	public ArtMemory saveCharacter(UUID userId, UUID deckId, String name, String race, String design) {
@@ -252,59 +254,59 @@ public class ProxyService {
 	}
 
 	/** A free-form, non-committing reply: discuss a direction before spending a generation on it. Nothing is saved. */
-	public ChatReply chat(UUID userId, UUID deckId, UUID cardId, Mode mode, boolean ignoreType, boolean ignoreRulesText, List<ChatTurn> messages) {
-		return chat(userId, deckId, cardId, mode, ignoreType, ignoreRulesText, false, messages);
+	public ChatReply chat(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, boolean ignoreType, boolean ignoreRulesText, List<ChatTurn> messages) {
+		return chat(userId, deckId, cardId, copy, mode, ignoreType, ignoreRulesText, false, messages);
 	}
 
-	public ChatReply chat(UUID userId, UUID deckId, UUID cardId, Mode mode, boolean ignoreType, boolean ignoreRulesText, boolean loreOnly,
+	public ChatReply chat(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, boolean ignoreType, boolean ignoreRulesText, boolean loreOnly,
 			List<ChatTurn> messages) {
-		return chat(userId, deckId, cardId, mode, ignoreType, ignoreRulesText, loreOnly, messages, false);
+		return chat(userId, deckId, cardId, copy, mode, ignoreType, ignoreRulesText, loreOnly, messages, false);
 	}
 
-	public ChatReply chat(UUID userId, UUID deckId, UUID cardId, Mode mode, boolean ignoreType, boolean ignoreRulesText, boolean loreOnly,
+	public ChatReply chat(UUID userId, UUID deckId, UUID cardId, int copy, Mode mode, boolean ignoreType, boolean ignoreRulesText, boolean loreOnly,
 			List<ChatTurn> messages, boolean ignoreLore) {
 		owned(deckId, userId);
 		Card card = cards.findById(cardId).orElseThrow(() -> ApiException.notFound("Card"));
 		Lore lore = repository.lore(deckId);
-		Draft current = repository.treatment(deckId, cardId)
+		Draft current = repository.treatment(deckId, cardId, copy)
 				.map(Treatment::current)
 				.map(g -> g == null ? null : new Draft(g.nickname(), g.character(), g.prompt()))
 				.orElse(null);
 
 		String effectiveLore = ignoreLore ? "" : lore.lore();
 		String system = prompts.chatSystem(effectiveLore, facts(card), mode, ignoreType, ignoreRulesText, loreOnly && !ignoreLore, current,
-				memory(deckId, cardId, ignoreLore));
+				memory(deckId, cardId, copy, ignoreLore));
 		List<LlmClient.Turn> turns = messages.stream().map(m -> new LlmClient.Turn(m.role(), m.content())).toList();
 		return new ChatReply(llm.chat(system, turns));
 	}
 
-	public List<Generation> history(UUID userId, UUID deckId, UUID cardId) {
+	public List<Generation> history(UUID userId, UUID deckId, UUID cardId, int copy) {
 		owned(deckId, userId);
-		return repository.treatment(deckId, cardId).map(t -> repository.history(t.id())).orElse(List.of());
+		return repository.treatment(deckId, cardId, copy).map(t -> repository.history(t.id())).orElse(List.of());
 	}
 
-	public Treatment setCurrent(UUID userId, UUID deckId, UUID cardId, UUID generationId) {
+	public Treatment setCurrent(UUID userId, UUID deckId, UUID cardId, int copy, UUID generationId) {
 		owned(deckId, userId);
-		Treatment treatment = repository.treatment(deckId, cardId).orElseThrow(() -> ApiException.notFound("Proxy"));
+		Treatment treatment = repository.treatment(deckId, cardId, copy).orElseThrow(() -> ApiException.notFound("Proxy"));
 		if (!repository.generationBelongs(treatment.id(), generationId)) {
 			throw ApiException.notFound("Generation");
 		}
 		Generation picked = repository.history(treatment.id()).stream().filter(g -> g.id().equals(generationId)).findFirst()
 				.orElseThrow(() -> ApiException.notFound("Generation"));
-		repository.upsertTreatment(deckId, cardId, picked.nickname() != null ? Mode.NICKNAME : Mode.RESKIN);
+		repository.upsertTreatment(deckId, cardId, copy, picked.nickname() != null ? Mode.NICKNAME : Mode.RESKIN);
 		repository.setCurrent(treatment.id(), generationId);
-		return repository.treatment(deckId, cardId).orElseThrow();
+		return repository.treatment(deckId, cardId, copy).orElseThrow();
 	}
 
 	/** Approves the card's current generation as its design (or takes the approval back). */
-	public Treatment confirm(UUID userId, UUID deckId, UUID cardId, boolean confirmed) {
+	public Treatment confirm(UUID userId, UUID deckId, UUID cardId, int copy, boolean confirmed) {
 		owned(deckId, userId);
-		Treatment treatment = repository.treatment(deckId, cardId).orElseThrow(() -> ApiException.notFound("Proxy"));
+		Treatment treatment = repository.treatment(deckId, cardId, copy).orElseThrow(() -> ApiException.notFound("Proxy"));
 		if (confirmed && treatment.current() == null) {
 			throw ApiException.badRequest("There is no current prompt to approve yet.");
 		}
 		repository.confirm(treatment.id(), confirmed);
-		return repository.treatment(deckId, cardId).orElseThrow();
+		return repository.treatment(deckId, cardId, copy).orElseThrow();
 	}
 
 	public ArtMemory artMemory(UUID userId, UUID deckId) {
@@ -344,10 +346,10 @@ public class ProxyService {
 	 * What the deck remembers for one card's request. Rules and lessons always apply; approved designs belong to the
 	 * deck's lore, so a request that leaves the lore out leaves them out too.
 	 */
-	private DeckMemory memory(UUID deckId, UUID cardId, boolean ignoreLore) {
+	private DeckMemory memory(UUID deckId, UUID cardId, int copy, boolean ignoreLore) {
 		List<String> lessons = repository.lessons(deckId).stream().map(ProxyDtos.Lesson::lesson).toList();
-		return new DeckMemory(repository.artRules(deckId), lessons, ignoreLore ? List.of() : repository.designs(deckId, cardId, MAX_DESIGNS),
-				ignoreLore ? List.of() : repository.characters(deckId), repository.notes(deckId, cardId, THREAD));
+		return new DeckMemory(repository.artRules(deckId), lessons, ignoreLore ? List.of() : repository.designs(deckId, cardId, copy, MAX_DESIGNS),
+				ignoreLore ? List.of() : repository.characters(deckId), repository.notes(deckId, cardId, copy, THREAD));
 	}
 
 	private void owned(UUID deckId, UUID userId) {

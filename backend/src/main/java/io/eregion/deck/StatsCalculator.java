@@ -50,6 +50,8 @@ public final class StatsCalculator {
 		Map<String, Integer> types = new LinkedHashMap<>();
 		TYPE_ORDER.forEach(type -> types.put(type, 0));
 		Map<String, Integer> roles = new LinkedHashMap<>();
+		// A card's separate entries share the copies the player owns: per card, how many the deck holds and how many are owned.
+		Map<java.util.UUID, int[]> perCard = new java.util.HashMap<>();
 
 		for (DeckCardLine line : lines) {
 			if (!Board.isCounted(line.board())) {
@@ -58,7 +60,15 @@ public final class StatsCalculator {
 			int quantity = line.quantity();
 			total += quantity;
 			price += (line.priceUsd() == null ? 0 : line.priceUsd()) * quantity;
-			owned += Math.min(quantity, line.owned());
+			if (line.typeLine() != null && line.typeLine().startsWith("Basic ")) {
+				// Basic lands always count as owned.
+				owned += quantity;
+			}
+			else {
+				int[] card = perCard.computeIfAbsent(line.cardId(), id -> new int[2]);
+				card[0] += quantity;
+				card[1] = Math.max(card[1], line.owned());
+			}
 			types.merge(line.primaryType(), quantity, Integer::sum);
 
 			if ("Land".equals(line.primaryType())) {
@@ -72,6 +82,9 @@ public final class StatsCalculator {
 			}
 		}
 
+		for (int[] card : perCard.values()) {
+			owned += Math.min(card[0], card[1]);
+		}
 		types.values().removeIf(count -> count == 0);
 		double average = nonLand == 0 ? 0 : round2(manaValueSum / nonLand);
 		List<Integer> curveList = new ArrayList<>(CURVE_BUCKETS);

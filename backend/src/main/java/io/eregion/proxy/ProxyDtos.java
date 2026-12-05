@@ -108,10 +108,15 @@ public final class ProxyDtos {
 	}
 
 	/** {@code confirmed}: the player approved the current generation as this card's design; cleared when the current one changes. */
-	public record Treatment(UUID id, UUID cardId, Mode mode, UUID currentGenerationId, Generation current, boolean confirmed) {
+	/** copy is which entry of the card in the deck the thread belongs to: 1, or 2 and up for its further entries. */
+	public record Treatment(UUID id, UUID cardId, Mode mode, UUID currentGenerationId, Generation current, boolean confirmed, int copy) {
+
+		public Treatment(UUID id, UUID cardId, Mode mode, UUID currentGenerationId, Generation current, boolean confirmed) {
+			this(id, cardId, mode, currentGenerationId, current, confirmed, 1);
+		}
 
 		public Treatment(UUID id, UUID cardId, Mode mode, UUID currentGenerationId, Generation current) {
-			this(id, cardId, mode, currentGenerationId, current, false);
+			this(id, cardId, mode, currentGenerationId, current, false, 1);
 		}
 	}
 

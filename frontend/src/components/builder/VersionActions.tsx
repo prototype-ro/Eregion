@@ -116,6 +116,7 @@ export function VersionActions({ deckId, version, published, dirty, branchHead, 
             printingId: line.customPrintingId ? null : line.printingId,
             customPrintingId: line.customPrintingId,
             tags: line.tags,
+            copy: line.copy ?? 1,
           })),
         },
       });

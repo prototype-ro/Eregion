@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
+import { entryName, proxyKey } from "@/lib/entries";
 import { pending, runBatch } from "@/lib/proxy";
 import type { useProxies } from "@/lib/useProxies";
 import type { DeckCardLine, ProxyMode } from "@/lib/types";
@@ -12,16 +13,23 @@ type Proxies = ReturnType<typeof useProxies>;
 interface Props {
   lines: DeckCardLine[];
   proxies: Proxies;
-  onOpen: (cardId: string) => void;
+  /** Opens an entry's proxy thread, by its proxy key (the card id for a card's first entry). */
+  onOpen: (key: string) => void;
 }
 
 const CONCURRENCY = 3;
 
-/** The deck's lore and parameters, every card with its proxy status, and a batch generate over the cards you tick. */
+/**
+ * The deck's lore and parameters, every card with its proxy status, and a batch generate over the cards you tick.
+ * A card with separate entries has a row, and a thread, for each.
+ */
 export function ProxiesSection({ lines, proxies, onOpen }: Props) {
   const cards = useMemo(() => {
     const seen = new Map<string, DeckCardLine>();
-    for (const line of lines) if (line.board !== "tokens" && !seen.has(line.cardId)) seen.set(line.cardId, line);
+    for (const line of lines) {
+      const key = proxyKey(line.cardId, line.copy);
+      if (line.board !== "tokens" && !seen.has(key)) seen.set(key, line);
+    }
     return [...seen.values()];
   }, [lines]);
 
@@ -72,7 +80,7 @@ export function ProxiesSection({ lines, proxies, onOpen }: Props) {
     }
   }
 
-  const byCard = new Map(proxies.treatments.map((t) => [t.cardId, t]));
+  const byCard = new Map(proxies.treatments.map((t) => [proxyKey(t.cardId, t.copy), t]));
   const dirty = params !== (proxies.lore.mjParams ?? "");
   const running = progress !== null;
 
@@ -281,7 +289,7 @@ export function ProxiesSection({ lines, proxies, onOpen }: Props) {
         <button type="button" className={btn.primary} disabled={!proxies.loaded || running || selected.size === 0} onClick={() => generateSelected([...selected])}>
           Generate {selected.size > 0 ? selected.size : ""} selected
         </button>
-        <button type="button" className={btn.secondary} disabled={!proxies.loaded || running} onClick={() => setSelected(new Set(pending(cards.map((c) => c.cardId), proxies.treatments)))}>
+        <button type="button" className={btn.secondary} disabled={!proxies.loaded || running} onClick={() => setSelected(new Set(pending(cards.map((c) => proxyKey(c.cardId, c.copy)), proxies.treatments)))}>
           Select cards without a proxy
         </button>
         {running && (
@@ -299,13 +307,15 @@ export function ProxiesSection({ lines, proxies, onOpen }: Props) {
 
       <ul className="flex flex-col divide-y divide-line rounded-3xl border border-line">
         {cards.map((card) => {
-          const treatment = byCard.get(card.cardId);
-          const failure = failures.get(card.cardId);
+          const key = proxyKey(card.cardId, card.copy);
+          const name = entryName(card.name, card.copy);
+          const treatment = byCard.get(key);
+          const failure = failures.get(key);
           return (
-            <li key={card.cardId} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-              <input type="checkbox" aria-label={`Select ${card.name}`} checked={selected.has(card.cardId)} onChange={() => toggle(card.cardId)} disabled={running} />
-              <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => onOpen(card.cardId)}>
-                {card.name}
+            <li key={key} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+              <input type="checkbox" aria-label={`Select ${name}`} checked={selected.has(key)} onChange={() => toggle(key)} disabled={running} />
+              <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => onOpen(key)}>
+                {name}
                 {treatment?.current?.nickname && <span className="ml-2 text-muted">→ {treatment.current.nickname}</span>}
               </button>
               {failure && <span className="truncate text-xs text-danger" title={failure}>{failure}</span>}

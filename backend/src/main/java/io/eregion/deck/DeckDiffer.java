@@ -22,12 +22,12 @@ import io.eregion.deck.DeckDtos.StatsChange;
  * Compares two full snapshots. Nothing about a diff is stored: it is derived on
  * read, so it is always correct for whichever two versions are asked for.
  *
- * A card is identified by card and board together, so moving a card from main to
- * maybe shows up as one removal and one addition.
+ * An entry is identified by card, board and copy number together, so moving a card from main to
+ * maybe shows up as one removal and one addition, and a card's second entry is told apart from its first.
  */
 public final class DeckDiffer {
 
-	private record Key(UUID cardId, String board) {
+	private record Key(UUID cardId, String board, int copy) {
 	}
 
 	private DeckDiffer() {
@@ -51,12 +51,12 @@ public final class DeckDiffer {
 			else {
 				if (previous.quantity() != line.quantity()) {
 					changed.add(new QuantityChange(line.cardId(), line.name(), line.board(), previous.quantity(),
-							line.quantity()));
+							line.quantity(), line.copy()));
 				}
 				if (!previous.printingId().equals(line.printingId())
 						|| !java.util.Objects.equals(previous.customPrintingId(), line.customPrintingId())) {
 					printings.add(new PrintingChange(line.cardId(), line.name(), line.board(), printing(previous),
-							printing(line)));
+							printing(line), line.copy()));
 				}
 				tagChange(previous, line).ifPresent(tags::add);
 			}
@@ -67,11 +67,11 @@ public final class DeckDiffer {
 			}
 		});
 
-		added.sort(Comparator.comparing(CardChange::name).thenComparing(CardChange::board));
-		removed.sort(Comparator.comparing(CardChange::name).thenComparing(CardChange::board));
-		changed.sort(Comparator.comparing(QuantityChange::name).thenComparing(QuantityChange::board));
-		printings.sort(Comparator.comparing(PrintingChange::name).thenComparing(PrintingChange::board));
-		tags.sort(Comparator.comparing(TagChange::name).thenComparing(TagChange::board));
+		added.sort(Comparator.comparing(CardChange::name).thenComparing(CardChange::board).thenComparingInt(CardChange::copy));
+		removed.sort(Comparator.comparing(CardChange::name).thenComparing(CardChange::board).thenComparingInt(CardChange::copy));
+		changed.sort(Comparator.comparing(QuantityChange::name).thenComparing(QuantityChange::board).thenComparingInt(QuantityChange::copy));
+		printings.sort(Comparator.comparing(PrintingChange::name).thenComparing(PrintingChange::board).thenComparingInt(PrintingChange::copy));
+		tags.sort(Comparator.comparing(TagChange::name).thenComparing(TagChange::board).thenComparingInt(TagChange::copy));
 
 		StatsChange stats = statsChange(StatsCalculator.compute(from), StatsCalculator.compute(to));
 		return new DeckDiff(fromVersion, toVersion, List.copyOf(added), List.copyOf(removed), List.copyOf(changed),
@@ -94,7 +94,7 @@ public final class DeckDiffer {
 		if (added.isEmpty() && removed.isEmpty()) {
 			return java.util.Optional.empty();
 		}
-		return java.util.Optional.of(new TagChange(after.cardId(), after.name(), after.board(), added, removed));
+		return java.util.Optional.of(new TagChange(after.cardId(), after.name(), after.board(), added, removed, after.copy()));
 	}
 
 	private static Set<String> lower(List<String> tags) {
@@ -136,13 +136,13 @@ public final class DeckDiffer {
 	private static Map<Key, DeckCardLine> index(List<DeckCardLine> lines) {
 		Map<Key, DeckCardLine> map = new LinkedHashMap<>();
 		for (DeckCardLine line : lines) {
-			map.put(new Key(line.cardId(), line.board()), line);
+			map.put(new Key(line.cardId(), line.board(), line.copy()), line);
 		}
 		return map;
 	}
 
 	private static CardChange change(DeckCardLine line) {
 		return new CardChange(line.cardId(), line.name(), line.manaCost(), line.manaValue(), line.primaryType(),
-				line.board(), line.quantity());
+				line.board(), line.quantity(), line.copy());
 	}
 }

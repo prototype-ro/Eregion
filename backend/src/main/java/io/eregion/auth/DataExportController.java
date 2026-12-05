@@ -70,10 +70,10 @@ public class DataExportController {
 					""").param("d", deckId).query().listOfRows();
 			for (Map<String, Object> version : versions) {
 				version.put("cards", jdbc.sql("""
-						SELECT c.name, dc.board, dc.quantity, array_to_string(dc.tags, ', ') AS tags, p.set_code AS "set", p.collector_number AS "number", dc.custom_printing_id AS "customArt"
+						SELECT c.name, dc.board, dc.quantity, dc.copy, array_to_string(dc.tags, ', ') AS tags, p.set_code AS "set", p.collector_number AS "number", dc.custom_printing_id AS "customArt"
 						  FROM deck_version_cards dc JOIN cards c ON c.id = dc.card_id
 						  LEFT JOIN card_printings p ON p.scryfall_id = dc.printing_id
-						 WHERE dc.version_id = :v ORDER BY dc.board, c.name
+						 WHERE dc.version_id = :v ORDER BY dc.board, c.name, dc.copy
 						""").param("v", version.get("id")).query().listOfRows());
 				version.remove("id");
 			}

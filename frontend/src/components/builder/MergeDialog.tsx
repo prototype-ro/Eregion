@@ -1,5 +1,7 @@
 "use client";
 
+import { lineKey } from "@/lib/groups";
+import { entryName } from "@/lib/entries";
 import { useEffect, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { api, ApiError } from "@/lib/api";
@@ -71,7 +73,8 @@ function Body({ onClose, deckId, timeline, publishedVersion, branch, into, onMer
     };
   }, [deckId, branch.id, into]);
 
-  const keyOf = (conflict: MergeConflict) => `${conflict.cardId}|${conflict.board}`;
+  // The server's key for a choice: card and board, and the entry number for a card's further entries.
+  const keyOf = (conflict: MergeConflict) => lineKey(conflict);
   const unresolved = preview ? preview.conflicts.filter((conflict) => !choices[keyOf(conflict)]).length : 0;
   const changes = preview?.changes;
 
@@ -127,39 +130,39 @@ function Body({ onClose, deckId, timeline, publishedVersion, branch, into, onMer
               <h3 className="border-b border-line pb-2.5 text-[15px] text-muted">What {target} would change</h3>
               <ul className="mt-1">
                 {changes.added.map((card) => (
-                  <li key={`a-${card.cardId}-${card.board}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px]">
+                  <li key={`a-${lineKey(card)}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px]">
                     <span>
-                      {card.name}
+                      {entryName(card.name, card.copy)}
                       {card.board !== "main" && <span className="ml-2 text-xs text-muted capitalize">{card.board}</span>}
                     </span>
                     <span className="font-mono text-xs text-add-text">added{card.quantity > 1 ? `, ${card.quantity}x` : ""}</span>
                   </li>
                 ))}
                 {changes.removed.map((card) => (
-                  <li key={`r-${card.cardId}-${card.board}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px] text-muted">
-                    <span className="line-through">{card.name}</span>
+                  <li key={`r-${lineKey(card)}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px] text-muted">
+                    <span className="line-through">{entryName(card.name, card.copy)}</span>
                     <span className="font-mono text-xs">removed</span>
                   </li>
                 ))}
                 {changes.changed.map((card) => (
-                  <li key={`c-${card.cardId}-${card.board}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px]">
-                    <span>{card.name}</span>
+                  <li key={`c-${lineKey(card)}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px]">
+                    <span>{entryName(card.name, card.copy)}</span>
                     <span className="font-mono text-xs text-muted">
                       {card.from} to <span className="text-ink">{card.to}</span>
                     </span>
                   </li>
                 ))}
                 {changes.printings.map((card) => (
-                  <li key={`p-${card.cardId}-${card.board}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px]">
-                    <span>{card.name}</span>
+                  <li key={`p-${lineKey(card)}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px]">
+                    <span>{entryName(card.name, card.copy)}</span>
                     <span className="font-mono text-xs text-muted">
                       {card.from} to <span className="text-ink">{card.to}</span>
                     </span>
                   </li>
                 ))}
                 {changes.tags.map((card) => (
-                  <li key={`t-${card.cardId}-${card.board}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px]">
-                    <span>{card.name}</span>
+                  <li key={`t-${lineKey(card)}`} className="flex justify-between gap-3 border-b border-line py-2.5 text-[15px]">
+                    <span>{entryName(card.name, card.copy)}</span>
                     <span className="font-mono text-xs text-muted">tags changed</span>
                   </li>
                 ))}
@@ -184,7 +187,7 @@ function Body({ onClose, deckId, timeline, publishedVersion, branch, into, onMer
                         checked={picked === value}
                         onChange={() => setChoices((current) => ({ ...current, [key]: value }))}
                         className="mt-0.5 h-5 w-5 accent-[var(--accent-text)]"
-                        aria-label={`${conflict.name}: ${title}`}
+                        aria-label={`${entryName(conflict.name, conflict.copy)}: ${title}`}
                       />
                       <span>
                         <span className="block text-sm font-medium">{title}</span>
@@ -195,7 +198,7 @@ function Body({ onClose, deckId, timeline, publishedVersion, branch, into, onMer
                   return (
                     <li key={key} className="border-b border-line py-5">
                       <p className="text-lg font-medium">
-                        {conflict.name}
+                        {entryName(conflict.name, conflict.copy)}
                         {conflict.board !== "main" && <span className="ml-2 text-xs font-normal text-muted capitalize">{conflict.board}</span>}
                       </p>
                       <p className="mt-1 text-sm text-muted">Before: {describe(conflict.base)}</p>

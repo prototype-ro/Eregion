@@ -21,7 +21,7 @@ test("basic lands always count as owned, other cards use the collection", () => 
 
 test("the shopping list has what the deck still needs, priciest first, without the side boards", () => {
   const line = (name: string, board: string, quantity: number, owned: number, priceUsd: number | null) =>
-    ({ name, board, quantity, owned, priceUsd }) as unknown as DeckCardLine;
+    ({ cardId: name, name, board, quantity, owned, priceUsd }) as unknown as DeckCardLine;
   const list = shoppingList([
     line("Sol Ring", "main", 1, 0, 2),
     line("Mana Crypt", "main", 1, 0, 180),
@@ -30,4 +30,10 @@ test("the shopping list has what the deck still needs, priciest first, without t
     line("Lightning Bolt", "main", 2, 1, null),
   ]);
   assert.deepEqual(list.map((need) => `${need.copies} ${need.name}`), ["1 Mana Crypt", "1 Sol Ring", "1 Lightning Bolt"]);
+});
+
+test("a card's separate entries share the copies owned", () => {
+  const line = (quantity: number, copy: number) =>
+    ({ cardId: "n", name: "Nazgûl", board: "main", quantity, owned: 1, priceUsd: 1, copy }) as unknown as DeckCardLine;
+  assert.deepEqual(shoppingList([line(2, 1), line(1, 2)]).map((need) => `${need.copies} ${need.name}`), ["2 Nazgûl"]);
 });

@@ -66,13 +66,18 @@ public class AnalysisService {
 		return deck.stream().filter(card -> board.equals(card.board())).map(AnalysisCard::name).distinct().toList();
 	}
 
-	private List<AnalysisCard> load(List<CardInput> inputs) {
-		for (CardInput input : inputs) {
+	private List<AnalysisCard> load(List<CardInput> asked) {
+		// A card's separate entries, each with its own art, are one card here.
+		Map<String, CardInput> joined = new java.util.LinkedHashMap<>();
+		for (CardInput input : asked) {
 			Board.fromDb(input.board());
 			if (input.quantity() < 1) {
 				throw ApiException.badRequest("A card needs a quantity of at least 1");
 			}
+			joined.merge(input.cardId() + "|" + input.board(), input,
+					(a, b) -> new CardInput(a.cardId(), a.board(), a.quantity() + b.quantity()));
 		}
+		List<CardInput> inputs = List.copyOf(joined.values());
 		Map<UUID, Card> byId = new HashMap<>();
 		cards.findByIds(inputs.stream().map(CardInput::cardId).collect(java.util.stream.Collectors.toSet())).forEach(card -> byId.put(card.id(), card));
 

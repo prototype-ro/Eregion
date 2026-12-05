@@ -1,5 +1,6 @@
 "use client";
 
+import { parseProxyKey } from "./entries";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { emptyLoreDoc } from "./lore";
@@ -46,7 +47,8 @@ export function useLore(deckId: string) {
     [deckId],
   );
 
-  const check = useCallback((cardId: string) => api<LoreVerdict>(`/api/decks/${deckId}/lore-doc/check`, { method: "POST", body: { cardId } }), [deckId]);
+  /** key is a proxy key: the card id for a card's first entry, "cardId#2" for its second. */
+  const check = useCallback((key: string) => api<LoreVerdict>(`/api/decks/${deckId}/lore-doc/check`, { method: "POST", body: parseProxyKey(key) }), [deckId]);
 
   const turn = useCallback(
     (doc: LoreDoc, history: LoreTurnMessage[], message: string) =>

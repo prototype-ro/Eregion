@@ -26,12 +26,19 @@ export function computeStats(lines: DeckCardLine[]): DeckStats {
   const curve = new Array<number>(CURVE_BUCKETS).fill(0);
   const counts = new Map<string, number>();
   const roleCounts = new Map<string, number>();
+  // A card's separate entries share the copies the player owns: per card, how many the deck holds and how many are owned.
+  const perCard = new Map<string, { quantity: number; owned: number }>();
 
   for (const line of lines) {
     if (!isCounted(line.board)) continue;
     total += line.quantity;
     price += (line.priceUsd ?? 0) * line.quantity;
-    owned += Math.min(line.quantity, line.owned);
+    if (/^Basic /.test(line.typeLine ?? "")) {
+      owned += line.quantity;
+    } else {
+      const card = perCard.get(line.cardId) ?? { quantity: 0, owned: 0 };
+      perCard.set(line.cardId, { quantity: card.quantity + line.quantity, owned: Math.max(card.owned, line.owned) });
+    }
     counts.set(line.primaryType, (counts.get(line.primaryType) ?? 0) + line.quantity);
 
     if (line.primaryType === "Land") {
@@ -44,6 +51,8 @@ export function computeStats(lines: DeckCardLine[]): DeckStats {
       curve[Math.min(Math.floor(line.manaValue), CURVE_BUCKETS - 1)] += line.quantity;
     }
   }
+
+  for (const card of perCard.values()) owned += Math.min(card.quantity, card.owned);
 
   const types: Record<string, number> = {};
   for (const type of TYPE_ORDER) {

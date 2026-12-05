@@ -37,18 +37,18 @@ class ProxyLiveCheck {
 					.single();
 			UUID cardId = (UUID) row[0];
 			var memory = new DeckMemory(proxies.artRules(deck), proxies.lessons(deck).stream().map(ProxyDtos.Lesson::lesson).toList(),
-					proxies.designs(deck, cardId, 12));
+					proxies.designs(deck, cardId, 1, 12));
 			String colours = System.getProperty("eregion.live.palette", "");
 			var direction = new ProxyDtos.Direction(System.getProperty("eregion.live.premise"), System.getProperty("eregion.live.character"),
 					System.getProperty("eregion.live.race"), null, colours.isBlank() ? List.of() : Arrays.asList(colours.split(",")),
 					System.getProperty("eregion.live.background"));
 			if (Boolean.getBoolean("eregion.live.pitches")) {
-				var pitches = prompts.pitches(lore, (CardFacts) row[1], Mode.NICKNAME, proxies.picks(deck, cardId), false, false, false, null, memory, direction);
+				var pitches = prompts.pitches(lore, (CardFacts) row[1], Mode.NICKNAME, proxies.picks(deck, cardId, 1), false, false, false, null, memory, direction);
 				System.out.println("\n===== " + name + " (pitches)\nSUBJECT: " + pitches.subject() + "\nMOMENT: " + pitches.moment());
 				pitches.pitches().forEach(p -> System.out.println("- " + p));
 				continue;
 			}
-			Draft draft = prompts.generate(lore, (CardFacts) row[1], Mode.NICKNAME, proxies.picks(deck, cardId), null, null, false, false, false, null,
+			Draft draft = prompts.generate(lore, (CardFacts) row[1], Mode.NICKNAME, proxies.picks(deck, cardId, 1), null, null, false, false, false, null,
 					memory, direction);
 			System.out.println("\n===== " + name + "\nNAME: " + draft.nickname() + "\nWHO: " + draft.character().who() + "\nPROMPT: " + draft.prompt() + "\n");
 		}

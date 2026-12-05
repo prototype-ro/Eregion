@@ -37,16 +37,16 @@ class ProxyRepositoryTest extends PostgresTest {
 		UUID deck = deck();
 		UUID card = card("Approval Card " + UUID.randomUUID());
 
-		proxies.record(deck, card, Mode.RESKIN, null, draft("w", "first"), "fake");
-		UUID treatment = proxies.treatment(deck, card).orElseThrow().id();
-		assertThat(proxies.treatment(deck, card).orElseThrow().confirmed()).isFalse();
+		proxies.record(deck, card, 1, Mode.RESKIN, null, draft("w", "first"), "fake");
+		UUID treatment = proxies.treatment(deck, card, 1).orElseThrow().id();
+		assertThat(proxies.treatment(deck, card, 1).orElseThrow().confirmed()).isFalse();
 
 		proxies.confirm(treatment, true);
-		assertThat(proxies.treatment(deck, card).orElseThrow().confirmed()).isTrue();
+		assertThat(proxies.treatment(deck, card, 1).orElseThrow().confirmed()).isTrue();
 		assertThat(proxies.treatments(deck)).allMatch(ProxyDtos.Treatment::confirmed);
 
-		proxies.record(deck, card, Mode.RESKIN, "darker", draft("w", "second"), "fake");
-		assertThat(proxies.treatment(deck, card).orElseThrow().confirmed()).isFalse();
+		proxies.record(deck, card, 1, Mode.RESKIN, "darker", draft("w", "second"), "fake");
+		assertThat(proxies.treatment(deck, card, 1).orElseThrow().confirmed()).isFalse();
 	}
 
 	@Test
@@ -57,13 +57,13 @@ class ProxyRepositoryTest extends PostgresTest {
 		UUID unapproved = card("Unapproved " + UUID.randomUUID());
 		UUID asking = card("Asking " + UUID.randomUUID());
 
-		proxies.record(deck, approved, Mode.RESKIN, null, draft("a dark king", "a dark king on an iron throne"), "fake");
-		proxies.confirm(proxies.treatment(deck, approved).orElseThrow().id(), true);
-		proxies.record(deck, unapproved, Mode.RESKIN, null, draft("w", "not approved"), "fake");
-		proxies.record(deck, asking, Mode.RESKIN, null, draft("w", "the asking card"), "fake");
-		proxies.confirm(proxies.treatment(deck, asking).orElseThrow().id(), true);
+		proxies.record(deck, approved, 1, Mode.RESKIN, null, draft("a dark king", "a dark king on an iron throne"), "fake");
+		proxies.confirm(proxies.treatment(deck, approved, 1).orElseThrow().id(), true);
+		proxies.record(deck, unapproved, 1, Mode.RESKIN, null, draft("w", "not approved"), "fake");
+		proxies.record(deck, asking, 1, Mode.RESKIN, null, draft("w", "the asking card"), "fake");
+		proxies.confirm(proxies.treatment(deck, asking, 1).orElseThrow().id(), true);
 
-		var designs = proxies.designs(deck, asking, 12);
+		var designs = proxies.designs(deck, asking, 1, 12);
 
 		assertThat(designs).hasSize(1);
 		assertThat(designs.get(0).who()).isEqualTo("a dark king");
@@ -76,11 +76,11 @@ class ProxyRepositoryTest extends PostgresTest {
 		UUID deck = deck();
 		UUID card = card("Thread " + UUID.randomUUID());
 		for (int i = 1; i <= 5; i++) {
-			proxies.addNote(deck, card, "REJECT", "reason " + i, "prompt " + i);
+			proxies.addNote(deck, card, 1, "REJECT", "reason " + i, "prompt " + i);
 		}
 
-		assertThat(proxies.notes(deck, card, 3)).extracting(ProxyDtos.CardNote::note).containsExactly("reason 3", "reason 4", "reason 5");
-		assertThat(proxies.notes(deck, card, 3).get(0).prompt()).isEqualTo("prompt 3");
+		assertThat(proxies.notes(deck, card, 1, 3)).extracting(ProxyDtos.CardNote::note).containsExactly("reason 3", "reason 4", "reason 5");
+		assertThat(proxies.notes(deck, card, 1, 3).get(0).prompt()).isEqualTo("prompt 3");
 	}
 
 	@Test
@@ -89,10 +89,10 @@ class ProxyRepositoryTest extends PostgresTest {
 		UUID deck = deck();
 		UUID one = card("One " + UUID.randomUUID());
 		UUID two = card("Two " + UUID.randomUUID());
-		proxies.addNote(deck, one, "REJECT", "Too generic", null);
-		proxies.addNote(deck, two, "REJECT", "too generic", null);
-		proxies.addNote(deck, two, "REJECT", "too generic", null);
-		proxies.addNote(deck, two, "REJECT", "wrong character", null);
+		proxies.addNote(deck, one, 1, "REJECT", "Too generic", null);
+		proxies.addNote(deck, two, 1, "REJECT", "too generic", null);
+		proxies.addNote(deck, two, 1, "REJECT", "too generic", null);
+		proxies.addNote(deck, two, 1, "REJECT", "wrong character", null);
 
 		assertThat(proxies.recurringReasons(deck, 3)).hasSize(1).allMatch(r -> r.equalsIgnoreCase("too generic"));
 		assertThat(proxies.recurringReasons(deck, 2)).hasSize(1);
@@ -120,9 +120,9 @@ class ProxyRepositoryTest extends PostgresTest {
 		UUID card = card("Parts " + UUID.randomUUID());
 		var parts = new Parts("a king", "seated", "a wood", "ember", "red, grey", "low");
 
-		proxies.record(deck, card, Mode.RESKIN, null, new Draft(null, new Character("T", "w", "r", "o", "s"), "a king --ar 5:7", parts), "fake");
+		proxies.record(deck, card, 1, Mode.RESKIN, null, new Draft(null, new Character("T", "w", "r", "o", "s"), "a king --ar 5:7", parts), "fake");
 
-		assertThat(proxies.treatment(deck, card).orElseThrow().current().parts()).isEqualTo(parts);
+		assertThat(proxies.treatment(deck, card, 1).orElseThrow().current().parts()).isEqualTo(parts);
 	}
 
 	@Test
@@ -148,5 +148,28 @@ class ProxyRepositoryTest extends PostgresTest {
 
 		proxies.saveArtRules(deck, " ");
 		assertThat(proxies.artRules(deck)).isNull();
+	}
+
+	@Test
+	void eachEntryOfACardHasItsOwnThread() {
+		var proxies = new ProxyRepository(jdbc);
+		UUID deck = deck();
+		UUID nazgul = card("Nazgul " + UUID.randomUUID());
+
+		proxies.record(deck, nazgul, 1, Mode.NICKNAME, null, draft("the Witch-king", "the Witch-king on a fell beast"), "fake");
+		proxies.confirm(proxies.treatment(deck, nazgul, 1).orElseThrow().id(), true);
+		proxies.record(deck, nazgul, 2, Mode.NICKNAME, null, draft("Khamul", "Khamul in the east"), "fake");
+		proxies.addNote(deck, nazgul, 2, "REJECT", "too much like the first", null);
+
+		assertThat(proxies.treatment(deck, nazgul, 1).orElseThrow().current().prompt()).isEqualTo("the Witch-king on a fell beast");
+		assertThat(proxies.treatment(deck, nazgul, 2).orElseThrow().current().prompt()).isEqualTo("Khamul in the east");
+		assertThat(proxies.treatment(deck, nazgul, 2).orElseThrow().copy()).isEqualTo(2);
+		assertThat(proxies.treatments(deck)).extracting(ProxyDtos.Treatment::copy).containsExactly(1, 2);
+		assertThat(proxies.notes(deck, nazgul, 1, 10)).isEmpty();
+		assertThat(proxies.notes(deck, nazgul, 2, 10)).hasSize(1);
+		// The second entry sees the first one's approved design, so it can be told apart from it.
+		assertThat(proxies.designs(deck, nazgul, 2, 12)).extracting(ProxyDtos.Design::who).containsExactly("the Witch-king");
+		assertThat(proxies.designs(deck, nazgul, 1, 12)).isEmpty();
+		assertThat(proxies.picks(deck, nazgul, 2)).hasSize(1);
 	}
 }

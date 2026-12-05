@@ -13,8 +13,8 @@ import java.util.UUID;
 import io.eregion.deck.DeckDtos.DeckCardLine;
 
 /**
- * Three way merge of two decks that grew from a common version. A card counts as the same card by
- * card and board together, and a line is everything about it: copies, printing, custom art and tags.
+ * Three way merge of two decks that grew from a common version. An entry counts as the same entry by
+ * card, board and copy number together, and a line is everything about it: copies, printing, custom art and tags.
  *
  * For each card, if only one side changed it from the common version, that change wins. If both sides
  * changed it in the same way there is nothing to decide. If they changed it differently it is a
@@ -26,9 +26,9 @@ public final class Merger {
 	public record Side(Integer quantity, String printing, List<String> tags) {
 	}
 
-	public record Conflict(UUID cardId, String name, String board, Side base, Side ours, Side theirs) {
+	public record Conflict(UUID cardId, String name, String board, Side base, Side ours, Side theirs, int copy) {
 		public String key() {
-			return keyOf(cardId, board);
+			return keyOf(cardId, board, copy);
 		}
 	}
 
@@ -43,7 +43,12 @@ public final class Merger {
 	}
 
 	public static String keyOf(UUID cardId, String board) {
-		return cardId + "|" + board;
+		return keyOf(cardId, board, 1);
+	}
+
+	/** "cardId|board" for a card's first entry, so keys stay as they were before cards had further entries; "cardId|board|copy" after it. */
+	public static String keyOf(UUID cardId, String board, int copy) {
+		return copy == 1 ? cardId + "|" + board : cardId + "|" + board + "|" + copy;
 	}
 
 	/**
@@ -87,7 +92,7 @@ public final class Merger {
 					chosen = theirs1;
 				}
 				else {
-					conflicts.add(new Conflict(any.cardId(), any.name(), any.board(), side(base1), side(ours1), side(theirs1)));
+					conflicts.add(new Conflict(any.cardId(), any.name(), any.board(), side(base1), side(ours1), side(theirs1), any.copy()));
 					continue;
 				}
 			}
@@ -128,7 +133,7 @@ public final class Merger {
 	private static Map<String, DeckCardLine> index(List<DeckCardLine> lines) {
 		Map<String, DeckCardLine> map = new LinkedHashMap<>();
 		for (DeckCardLine line : lines) {
-			map.put(keyOf(line.cardId(), line.board()), line);
+			map.put(keyOf(line.cardId(), line.board(), line.copy()), line);
 		}
 		return map;
 	}

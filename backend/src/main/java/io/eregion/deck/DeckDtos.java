@@ -19,14 +19,27 @@ public final class DeckDtos {
 
 	// ---- requests ----
 
-	/** One card in a draft. printingId pins a printing (null means the card's default). tags are free-form labels. */
+	/**
+	 * One entry in a draft. printingId pins a printing (null means the card's default). tags are free-form labels.
+	 * copy tells apart entries of the same card on the same board, each with its own art; left out, it is 1.
+	 */
 	public record DeckCardInput(
 			@NotNull UUID cardId,
 			@Min(1) @Max(99) int quantity,
 			@NotBlank String board,
 			UUID printingId,
 			@Size(max = 12) List<@NotBlank @Size(max = 30) String> tags,
-			UUID customPrintingId) {
+			UUID customPrintingId,
+			@Min(1) @Max(99) Integer copy) {
+
+		public DeckCardInput {
+			copy = copy == null ? 1 : copy;
+		}
+
+		/** The card's first entry. */
+		public DeckCardInput(UUID cardId, int quantity, String board, UUID printingId, List<String> tags, UUID customPrintingId) {
+			this(cardId, quantity, board, printingId, tags, customPrintingId, 1);
+		}
 	}
 
 	public record CreateDeckRequest(
@@ -85,7 +98,9 @@ public final class DeckDtos {
 			/** True when the card's second face is a picture of its own, so the site can turn it over. */
 			boolean hasBackFace,
 			/** True for a card on Wizards' Game Changers list. */
-			boolean gameChanger) {
+			boolean gameChanger,
+			/** Which entry of this card on this board: 1, or 2 and up for further entries with art of their own. */
+			int copy) {
 
 		/** A line with no role, for code that does not know about roles. */
 		public DeckCardLine(UUID cardId, String name, String manaCost, double manaValue, String primaryType, String typeLine,
@@ -94,7 +109,19 @@ public final class DeckDtos {
 				String setName, String collectorNumber, Double priceUsd, String board, int quantity, int owned, List<String> tags) {
 			this(cardId, name, manaCost, manaValue, primaryType, typeLine, colors, colorIdentity, oracleText, commanderLegality, rarity,
 					artist, imageSmall, imageNormal, imageArtCrop, printingId, customPrintingId, setCode, setName, collectorNumber, priceUsd,
-					board, quantity, owned, tags, null, null, List.of(), false, false);
+					board, quantity, owned, tags, null, null, List.of(), false, false, 1);
+		}
+
+		/** The same line as another entry of the card. */
+		public DeckCardLine withCopy(int number) {
+			return new DeckCardLine(cardId, name, manaCost, manaValue, primaryType, typeLine, colors, colorIdentity, oracleText,
+					commanderLegality, rarity, artist, imageSmall, imageNormal, imageArtCrop, printingId, customPrintingId, setCode, setName,
+					collectorNumber, priceUsd, board, quantity, owned, tags, role, roleSource, secondaryRoles, hasBackFace, gameChanger, number);
+		}
+
+		/** The line in the form a draft is saved in. */
+		public DeckCardInput toInput() {
+			return new DeckCardInput(cardId, quantity, board, printingId, tags, customPrintingId, copy);
 		}
 	}
 
@@ -224,18 +251,19 @@ public final class DeckDtos {
 			double manaValue,
 			String primaryType,
 			String board,
-			int quantity) {
+			int quantity,
+			int copy) {
 	}
 
-	public record QuantityChange(UUID cardId, String name, String board, int from, int to) {
+	public record QuantityChange(UUID cardId, String name, String board, int from, int to, int copy) {
 	}
 
 	/** A card kept in the deck whose chosen printing changed. from and to read like "2XM 190". */
-	public record PrintingChange(UUID cardId, String name, String board, String from, String to) {
+	public record PrintingChange(UUID cardId, String name, String board, String from, String to, int copy) {
 	}
 
 	/** A card kept in the deck whose tags changed. */
-	public record TagChange(UUID cardId, String name, String board, List<String> added, List<String> removed) {
+	public record TagChange(UUID cardId, String name, String board, List<String> added, List<String> removed, int copy) {
 	}
 
 	public record StatsChange(
@@ -275,9 +303,9 @@ public final class DeckDtos {
 	public record MergeSide(Integer quantity, String printing, List<String> tags) {
 	}
 
-	public record MergeConflict(UUID cardId, String name, String board, MergeSide base, MergeSide ours, MergeSide theirs) {
+	public record MergeConflict(UUID cardId, String name, String board, MergeSide base, MergeSide ours, MergeSide theirs, int copy) {
 		public String key() {
-			return cardId + "|" + board;
+			return Merger.keyOf(cardId, board, copy);
 		}
 	}
 
@@ -297,7 +325,8 @@ public final class DeckDtos {
 
 	/**
 	 * Merges a branch into main. The expected versions are the heads that were previewed, so a merge
-	 * never applies to lines that changed in the meantime. resolutions maps "cardId|board" to "ours" or "theirs".
+	 * never applies to lines that changed in the meantime. resolutions maps "cardId|board" (with "|copy" after it for a
+	 * card's further entries) to "ours" or "theirs".
 	 */
 	public record MergeRequest(
 			@NotNull UUID sourceBranchId,
@@ -312,8 +341,8 @@ public final class DeckDtos {
 
 	// ---- card history and branch status ----
 
-	/** One card on one board in one version of a deck. printing reads like "2XM 190" or "Custom: label". */
-	public record CardAppearance(int versionNumber, String board, int quantity, String printing, List<String> tags) {
+	/** One entry of a card in one version of a deck. printing reads like "2XM 190" or "Custom: label". */
+	public record CardAppearance(int versionNumber, String board, int quantity, String printing, List<String> tags, int copy) {
 	}
 
 	/**

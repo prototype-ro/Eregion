@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { backImage } from "@/lib/cardFace";
 import { copiesLabel, copiesSpoken, pileEdges } from "@/lib/copies";
+import { entryName, splitCards } from "@/lib/entries";
 import { lineKey, type LineGroup } from "@/lib/groups";
 import type { DeckCardLine } from "@/lib/types";
 import { STD_TAG } from "@/lib/ui";
 import { CardFaces, TurnOverIcon } from "./CardFaces";
 import { GameChangerBadge } from "./GameChangerBadge";
-import { DotsButton, type ViewProps } from "./CardList";
+import { DotsButton, EntryChip, shownEntry, type ViewProps } from "./CardList";
 
 const CARD_RATIO = "aspect-[488/680]";
 /** The title bar is about this share of a card's width, so a stack keeps showing just the titles at any size. */
@@ -42,9 +43,10 @@ function CopiesPill({ quantity, compact = false }: { quantity: number; compact?:
   );
 }
 
-function Badges({ line, isNew, gameChanger }: { line: DeckCardLine; isNew: boolean; gameChanger: boolean }) {
+function Badges({ line, entry, isNew, gameChanger }: { line: DeckCardLine; entry: number | null; isNew: boolean; gameChanger: boolean }) {
   return (
     <>
+      <EntryChip entry={entry} overArt />
       <CopiesPill quantity={line.quantity} compact />
       {gameChanger && <GameChangerBadge />}
       {isNew && <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold text-on-accent">New</span>}
@@ -81,6 +83,7 @@ export function CardStacks({ groups, selectedKey, newKeys, checkCollection, card
   // smaller on a short strip, and always a little air above and below.
   const menuSize = Math.min(36, Math.max(16, strip - 6));
   const total = groups.reduce((sum, group) => sum + group.lines.reduce((n, line) => n + line.quantity, 0), 0);
+  const split = splitCards(groups.flatMap((group) => group.lines));
 
   return (
     <div style={{ columnWidth: cardSize, columnGap: 32 }}>
@@ -113,7 +116,7 @@ export function CardStacks({ groups, selectedKey, newKeys, checkCollection, card
                         setRaised(front ? null : `${group.title}|${key}`);
                       }}
                       onMouseEnter={() => onSelect(line, "hover")}
-                      aria-label={`${line.name}${line.quantity > 1 ? `, ${copiesSpoken(line.quantity)}` : ""}${line.gameChanger ? ", Game Changer" : ""}`}
+                      aria-label={`${entryName(line.name, line.copy)}${line.quantity > 1 ? `, ${copiesSpoken(line.quantity)}` : ""}${line.gameChanger ? ", Game Changer" : ""}`}
                       aria-pressed={front}
                       className={`block w-full rounded-[10px] text-left ${
                         front ? "shadow-[0_18px_40px_rgba(0,0,0,0.55)]" : "shadow-[0_-2px_6px_rgba(0,0,0,0.25)]"
@@ -138,7 +141,7 @@ export function CardStacks({ groups, selectedKey, newKeys, checkCollection, card
                     )}
                     <span className="pointer-events-none absolute top-0 right-1.5 flex items-center gap-1" style={{ height: strip }}>
                       {/* A buried card shows only this strip, so its Game Changer mark rides here; a card in full has it bottom left. */}
-                      <Badges line={line} isNew={newKeys.has(key)} gameChanger={!!line.gameChanger && !last && !front} />
+                      <Badges line={line} entry={shownEntry(line, split)} isNew={newKeys.has(key)} gameChanger={!!line.gameChanger && !last && !front} />
                       {!readOnly && (
                         // Shown on hover. A touch screen has no hover, and showing it there for good would cover the mana cost
                         // on every strip, so it is left out: a tap opens the card's sheet, whose More options opens this menu.
@@ -174,6 +177,7 @@ function useTurned(): [Set<string>, (key: string) => void] {
 export function CardGallery({ groups, selectedKey, newKeys, checkCollection, cardSize, readOnly = false, hideGroupHeaders = false, onSelect, onMenu }: ViewProps) {
   const [turned, turn] = useTurned();
   if (groups.length === 0) return <Empty />;
+  const split = splitCards(groups.flatMap((group) => group.lines));
 
   return (
     <div className="flex flex-col gap-12">
@@ -202,7 +206,7 @@ export function CardGallery({ groups, selectedKey, newKeys, checkCollection, car
                   <button
                     type="button"
                     onClick={() => onSelect(line, "click")}
-                    aria-label={`${line.name}${line.quantity > 1 ? `, ${copiesSpoken(line.quantity)}` : ""}${line.gameChanger ? ", Game Changer" : ""}${needs ? ", not owned" : ""}`}
+                    aria-label={`${entryName(line.name, line.copy)}${line.quantity > 1 ? `, ${copiesSpoken(line.quantity)}` : ""}${line.gameChanger ? ", Game Changer" : ""}${needs ? ", not owned" : ""}`}
                     className={`relative block w-full rounded-[14px] ${selectedKey === key ? "outline-2 outline-offset-2 outline-accent-text" : ""}`}
                   >
                     <div className={`relative w-full overflow-hidden rounded-[14px] bg-surface ${CARD_RATIO}`}>
@@ -215,7 +219,8 @@ export function CardGallery({ groups, selectedKey, newKeys, checkCollection, car
                     <TurnOverIcon name={line.name} flipped={turned.has(key)} onTurn={() => turn(key)} className="absolute top-[34%] right-2" />
                   )}
                   {/* On the bottom edge, over the artist line and not the name or the cost, and over the pile's edges so the two read together. */}
-                  <span className="pointer-events-none absolute -bottom-3 left-1/2 -translate-x-1/2">
+                  <span className="pointer-events-none absolute -bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1">
+                    <EntryChip entry={shownEntry(line, split)} overArt />
                     <CopiesPill quantity={line.quantity} />
                   </span>
                   {/* Bottom left inside the card frame, in shares of the card so it stays inside the border at any size; the top right is the mana cost. */}

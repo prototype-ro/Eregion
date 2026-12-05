@@ -32,21 +32,21 @@ final class Lines {
 		return new DeckCardLine(line.cardId(), line.name(), line.manaCost(), line.manaValue(), line.primaryType(), line.typeLine(),
 				line.colors(), line.colorIdentity(), line.oracleText(), line.commanderLegality(), line.rarity(), line.artist(), line.imageSmall(),
 				line.imageNormal(), line.imageArtCrop(), UUID.nameUUIDFromBytes((setCode + number).getBytes(StandardCharsets.UTF_8)),
-				null, setCode, line.setName(), number, line.priceUsd(), line.board(), line.quantity(), line.owned(), line.tags());
+				null, setCode, line.setName(), number, line.priceUsd(), line.board(), line.quantity(), line.owned(), line.tags()).withCopy(line.copy());
 	}
 
 	static DeckCardLine custom(DeckCardLine line, String label) {
 		return new DeckCardLine(line.cardId(), line.name(), line.manaCost(), line.manaValue(), line.primaryType(), line.typeLine(),
 				line.colors(), line.colorIdentity(), line.oracleText(), line.commanderLegality(), line.rarity(), line.artist(), line.imageSmall(),
 				line.imageNormal(), line.imageArtCrop(), line.printingId(), UUID.nameUUIDFromBytes(label.getBytes(StandardCharsets.UTF_8)),
-				"custom", label, "", line.priceUsd(), line.board(), line.quantity(), line.owned(), line.tags());
+				"custom", label, "", line.priceUsd(), line.board(), line.quantity(), line.owned(), line.tags()).withCopy(line.copy());
 	}
 
 	static DeckCardLine tagged(DeckCardLine line, String... tags) {
 		return new DeckCardLine(line.cardId(), line.name(), line.manaCost(), line.manaValue(), line.primaryType(), line.typeLine(),
 				line.colors(), line.colorIdentity(), line.oracleText(), line.commanderLegality(), line.rarity(), line.artist(), line.imageSmall(),
 				line.imageNormal(), line.imageArtCrop(), line.printingId(), line.customPrintingId(), line.setCode(), line.setName(), line.collectorNumber(),
-				line.priceUsd(), line.board(), line.quantity(), line.owned(), java.util.List.of(tags));
+				line.priceUsd(), line.board(), line.quantity(), line.owned(), java.util.List.of(tags)).withCopy(line.copy());
 	}
 
 	/** The same card with a functional role. */
@@ -54,6 +54,6 @@ final class Lines {
 		return new DeckCardLine(line.cardId(), line.name(), line.manaCost(), line.manaValue(), line.primaryType(), line.typeLine(),
 				line.colors(), line.colorIdentity(), line.oracleText(), line.commanderLegality(), line.rarity(), line.artist(), line.imageSmall(),
 				line.imageNormal(), line.imageArtCrop(), line.printingId(), line.customPrintingId(), line.setCode(), line.setName(),
-				line.collectorNumber(), line.priceUsd(), line.board(), line.quantity(), line.owned(), line.tags(), role, null, java.util.List.of(), line.hasBackFace(), line.gameChanger());
+				line.collectorNumber(), line.priceUsd(), line.board(), line.quantity(), line.owned(), line.tags(), role, null, java.util.List.of(), line.hasBackFace(), line.gameChanger(), line.copy());
 	}
 }

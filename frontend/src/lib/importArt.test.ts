@@ -73,3 +73,11 @@ test("an empty previous list changes nothing", () => {
 
   assert.deepEqual(inheritArt([], incoming).lines, incoming);
 });
+
+test("an imported card takes the art of the card's first entry, not of its further entries", () => {
+  const second = { ...custom("a"), copy: 2 };
+  const { lines } = inheritArt([second, pinned("a")], [line({ cardId: "a" })]);
+
+  assert.equal(lines[0].setCode, "pin");
+  assert.equal(lines[0].customPrintingId, null);
+});

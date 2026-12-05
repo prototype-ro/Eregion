@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.eregion.auth.CurrentUser;
@@ -71,42 +72,42 @@ public class ProxyController {
 	}
 
 	@PostMapping("/proxies/{cardId}/generate")
-	public Treatment generate(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId,
+	public Treatment generate(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @RequestParam(defaultValue = "1") int copy,
 			@Valid @RequestBody GenerateRequest request) {
 		UUID userId = CurrentUser.id(jwt);
 		gate.proxy(userId);
-		return service.generate(userId, deckId, cardId, request.mode(), request.instruction(), request.ignoreType(), request.ignoreRulesText(),
+		return service.generate(userId, deckId, cardId, copy(copy), request.mode(), request.instruction(), request.ignoreType(), request.ignoreRulesText(),
 				request.loreOnly(), request.tier(), request.ignoreLore(), request.direction(), request.reason());
 	}
 
 	/** Three pitches to pick from before a prompt is written. A model call, nothing saved. */
 	@PostMapping("/proxies/{cardId}/pitches")
-	public Pitches pitches(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @Valid @RequestBody PitchRequest request) {
+	public Pitches pitches(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @RequestParam(defaultValue = "1") int copy, @Valid @RequestBody PitchRequest request) {
 		UUID userId = CurrentUser.id(jwt);
 		gate.proxy(userId);
-		return service.pitches(userId, deckId, cardId, request.mode(), request.ignoreType(), request.ignoreRulesText(), request.loreOnly(),
+		return service.pitches(userId, deckId, cardId, copy(copy), request.mode(), request.ignoreType(), request.ignoreRulesText(), request.loreOnly(),
 				request.ignoreLore(), request.tier(), request.direction());
 	}
 
 	/** The player's own edit of the prompt's parts. No model call. */
 	@PutMapping("/proxies/{cardId}/parts")
-	public Treatment editParts(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @Valid @RequestBody EditRequest request) {
-		return service.editParts(CurrentUser.id(jwt), deckId, cardId, request.parts());
+	public Treatment editParts(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @RequestParam(defaultValue = "1") int copy, @Valid @RequestBody EditRequest request) {
+		return service.editParts(CurrentUser.id(jwt), deckId, cardId, copy(copy), request.parts());
 	}
 
 	@PostMapping("/proxies/{cardId}/rewrite")
-	public Treatment rewrite(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @Valid @RequestBody RewriteRequest request) {
+	public Treatment rewrite(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @RequestParam(defaultValue = "1") int copy, @Valid @RequestBody RewriteRequest request) {
 		UUID userId = CurrentUser.id(jwt);
 		gate.proxy(userId);
-		return service.rewritePart(userId, deckId, cardId, request.part(), request.instruction());
+		return service.rewritePart(userId, deckId, cardId, copy(copy), request.part(), request.instruction());
 	}
 
 	/** The player's render, judged against the current prompt; answers with the fixed prompt and what went wrong. */
 	@PostMapping("/proxies/{cardId}/render")
-	public RenderReply render(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @Valid @RequestBody RenderRequest request) {
+	public RenderReply render(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @RequestParam(defaultValue = "1") int copy, @Valid @RequestBody RenderRequest request) {
 		UUID userId = CurrentUser.id(jwt);
 		gate.proxy(userId);
-		return service.render(userId, deckId, cardId, request.mediaType(), request.data());
+		return service.render(userId, deckId, cardId, copy(copy), request.mediaType(), request.data());
 	}
 
 	@PostMapping("/art-memory/characters")
@@ -120,21 +121,21 @@ public class ProxyController {
 	}
 
 	@PostMapping("/proxies/{cardId}/chat")
-	public ChatReply chat(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @Valid @RequestBody ChatRequest request) {
+	public ChatReply chat(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @RequestParam(defaultValue = "1") int copy, @Valid @RequestBody ChatRequest request) {
 		UUID userId = CurrentUser.id(jwt);
 		gate.proxy(userId);
-		return service.chat(userId, deckId, cardId, request.mode(), request.ignoreType(), request.ignoreRulesText(), request.loreOnly(), request.messages(), request.ignoreLore());
+		return service.chat(userId, deckId, cardId, copy(copy), request.mode(), request.ignoreType(), request.ignoreRulesText(), request.loreOnly(), request.messages(), request.ignoreLore());
 	}
 
 	@GetMapping("/proxies/{cardId}/history")
-	public List<Generation> history(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId) {
-		return service.history(CurrentUser.id(jwt), deckId, cardId);
+	public List<Generation> history(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @RequestParam(defaultValue = "1") int copy) {
+		return service.history(CurrentUser.id(jwt), deckId, cardId, copy(copy));
 	}
 
 	@PutMapping("/proxies/{cardId}/confirmed")
-	public Treatment confirm(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId,
+	public Treatment confirm(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @RequestParam(defaultValue = "1") int copy,
 			@RequestBody ConfirmRequest request) {
-		return service.confirm(CurrentUser.id(jwt), deckId, cardId, request.confirmed());
+		return service.confirm(CurrentUser.id(jwt), deckId, cardId, copy(copy), request.confirmed());
 	}
 
 	/** The deck's art memory: standing rules and lessons from earlier renders. */
@@ -158,9 +159,17 @@ public class ProxyController {
 		return service.deleteLesson(CurrentUser.id(jwt), deckId, lessonId);
 	}
 
+	/** Which of the card's entries the thread is for, checked: 1 to 99. */
+	private static int copy(int copy) {
+		if (copy < 1 || copy > ProxyService.MAX_COPY) {
+			throw io.eregion.common.ApiException.badRequest("copy must be between 1 and " + ProxyService.MAX_COPY);
+		}
+		return copy;
+	}
+
 	@PutMapping("/proxies/{cardId}/current")
-	public Treatment setCurrent(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId,
+	public Treatment setCurrent(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID deckId, @PathVariable UUID cardId, @RequestParam(defaultValue = "1") int copy,
 			@Valid @RequestBody CurrentRequest request) {
-		return service.setCurrent(CurrentUser.id(jwt), deckId, cardId, request.generationId());
+		return service.setCurrent(CurrentUser.id(jwt), deckId, cardId, copy(copy), request.generationId());
 	}
 }

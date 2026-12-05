@@ -1,5 +1,6 @@
 "use client";
 
+import { proxyKey } from "@/lib/entries";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
@@ -26,6 +27,7 @@ type Proxies = ReturnType<typeof useProxies>;
 interface Props {
   open: boolean;
   onClose: () => void;
+  /** The entry's proxy key: the card id for a card's first entry, "cardId#2" for its second. */
   cardId: string | null;
   cardName: string;
   /** The card's existing art (custom or Scryfall), shown if the composited render 404s or hasn't been produced yet. */
@@ -51,7 +53,7 @@ function RenderImage({ cardName, cardImage }: { cardName: string; cardImage?: st
 }
 
 function Body({ cardId, cardName, cardImage, deckId, proxies, onNotify }: Props & { cardId: string }) {
-  const treatment = proxies.treatments.find((t) => t.cardId === cardId) ?? null;
+  const treatment = proxies.treatments.find((t) => proxyKey(t.cardId, t.copy) === cardId) ?? null;
   const [mode, setMode] = useState<ProxyMode>(treatment?.mode ?? "NICKNAME");
   const [instruction, setInstruction] = useState("");
   /** What the player wants this card to show ("a dark Thranduil"). Sent with Generate and Generate again, not with a refine. */

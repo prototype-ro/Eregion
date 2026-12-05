@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { ExportDialog } from "@/components/ExportDialog";
 import { api, ApiError } from "@/lib/api";
+import { entryName, entryOf, nextEntry, proxyKey } from "@/lib/entries";
 import { allTags, flatGroup, GROUP_MODES, groupLines, lineKey, SORT_MODES, type GroupMode, type SortDirection, type SortMode } from "@/lib/groups";
 import { checkLegality } from "@/lib/legality";
 import { customArtUrl } from "@/lib/links";
@@ -617,7 +618,7 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
   function addCard(card: Card, board: Board = "main") {
     const target: Board = board;
     setLines((previous) => {
-      const index = previous.findIndex((line) => line.cardId === card.id && line.board === target);
+      const index = previous.findIndex((line) => line.cardId === card.id && line.board === target && entryOf(line) === 1);
       if (index === -1) return [...previous, lineFromCard(card, target)];
       return previous.map((line, i) => (i === index ? { ...line, quantity: Math.min(MAX_QUANTITY, line.quantity + 1) } : line));
     });
@@ -647,13 +648,30 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
   const moveLine = useCallback((target: DeckCardLine, board: Board) => {
     setLines((previous) => {
       const rest = previous.filter((line) => lineKey(line) !== lineKey(target));
-      const index = rest.findIndex((line) => line.cardId === target.cardId && line.board === board);
+      const index = rest.findIndex((line) => lineKey(line) === lineKey({ ...target, board }));
       if (index === -1) return [...rest, { ...target, board }];
       return rest.map((line, i) =>
         i === index ? { ...line, quantity: Math.min(MAX_QUANTITY, line.quantity + target.quantity) } : line,
       );
     });
   }, []);
+
+  /**
+   * Adds one more copy of the card as an entry of its own, with the same art to start with, and opens the art to choose.
+   * A commander's new entry goes on the main board, since the commander board holds one copy of each.
+   */
+  function addSeparateCopy(target: DeckCardLine) {
+    const copy = nextEntry(lines, target.cardId);
+    if (copy > MAX_QUANTITY) {
+      setToast(`${target.name} already has ${MAX_QUANTITY} entries.`);
+      return;
+    }
+    const entry: DeckCardLine = { ...target, board: target.board === "commander" ? "main" : target.board, quantity: 1, tags: [], copy };
+    setLines((previous) => [...previous, entry]);
+    setSelectedKey(lineKey(entry));
+    setPrintingKey(lineKey(entry));
+    setToast(`Added ${entryName(entry.name, copy)}. Choose its art.`);
+  }
 
   /** Puts one copy of the card on the commander board. A commander already there goes back to the main board. */
   const makeCommander = useCallback((target: DeckCardLine) => {
@@ -774,6 +792,7 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
       printingId: line.customPrintingId ? null : line.printingId,
       customPrintingId: line.customPrintingId,
       tags: line.tags,
+      copy: entryOf(line),
     }));
 
   // Saving over a version only works when nothing grew from it. The public version needs a second look.
@@ -896,7 +915,7 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
         selectVersion(next);
       } else if (assistant && event.shiftKey && event.key.toLowerCase() === "p" && selected) {
         event.preventDefault();
-        setProxyCardId(selected.cardId);
+        setProxyCardId(proxyKey(selected.cardId, selected.copy));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1585,6 +1604,7 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
         onClose={closeMenu}
         onPeek={(line) => setPeekKey(lineKey(line))}
         onPrinting={(line) => setPrintingKey(lineKey(line))}
+        onSeparateCopy={addSeparateCopy}
         onTags={(line) => setTagKey(lineKey(line))}
         onQuantity={changeQuantity}
         onMove={moveLine}
@@ -1592,7 +1612,7 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
         onSetBackground={makeBackground}
         onSetPartner={makePartner}
         onHistory={(line) => setHistoryKey(lineKey(line))}
-        onProxy={assistant ? (line) => setProxyCardId(line.cardId) : undefined}
+        onProxy={assistant ? (line) => setProxyCardId(proxyKey(line.cardId, line.copy)) : undefined}
         onSetLore={assistant ? () => setLoreOpen(true) : undefined}
         onRemove={removeLine}
         onNotify={setToast}
@@ -1618,8 +1638,11 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
         open={proxyCardId !== null}
         onClose={() => setProxyCardId(null)}
         cardId={proxyCardId}
-        cardName={lines.find((l) => l.cardId === proxyCardId)?.name ?? ""}
-        cardImage={lines.find((l) => l.cardId === proxyCardId)?.imageNormal}
+        cardName={(() => {
+          const line = lines.find((l) => proxyKey(l.cardId, l.copy) === proxyCardId);
+          return line ? entryName(line.name, line.copy) : "";
+        })()}
+        cardImage={lines.find((l) => proxyKey(l.cardId, l.copy) === proxyCardId)?.imageNormal}
         deckId={deck.id}
         proxies={proxies}
         onNotify={setToast}

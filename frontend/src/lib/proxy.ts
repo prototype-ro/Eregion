@@ -1,3 +1,4 @@
+import { proxyKey } from "./entries.ts";
 export interface BatchOptions {
   concurrency: number;
   signal: AbortSignal;
@@ -39,9 +40,9 @@ export async function runBatch<T>(items: T[], worker: (item: T) => Promise<void>
 }
 
 /** Cards that have no current result yet, in the order given. An interrupted batch resumes with these. */
-export function pending(cardIds: string[], treatments: Array<{ cardId: string; current?: unknown | null }>): string[] {
-  const have = new Set(treatments.filter((t) => t.current).map((t) => t.cardId));
-  return cardIds.filter((id) => !have.has(id));
+export function pending(keys: string[], treatments: Array<{ cardId: string; copy?: number; current?: unknown | null }>): string[] {
+  const have = new Set(treatments.filter((t) => t.current).map((t) => proxyKey(t.cardId, t.copy)));
+  return keys.filter((key) => !have.has(key));
 }
 
 /** The text to paste into Midjourney: the prompt plus the deck's parameters. */

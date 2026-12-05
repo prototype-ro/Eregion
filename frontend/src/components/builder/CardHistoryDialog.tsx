@@ -90,7 +90,7 @@ function Body({ line, deckId, timeline, current, onClose, onOpenVersion }: Props
                           type="button"
                           onClick={() => openAndClose(version.versionNumber)}
                           aria-label={`Version ${version.versionNumber}: ${here ? `${total} ${total === 1 ? "copy" : "copies"}` : "not in the deck"}`}
-                          title={`v${version.versionNumber}: ${here ? `${total} ${total === 1 ? "copy" : "copies"}, ${here.map((a) => a.board).join(" and ")}` : "not in the deck"}`}
+                          title={`v${version.versionNumber}: ${here ? `${total} ${total === 1 ? "copy" : "copies"}, ${[...new Set(here.map((a) => a.board))].join(" and ")}` : "not in the deck"}`}
                           className={`flex h-9 min-w-9 items-center justify-center rounded-full border px-2 font-mono text-xs ${
                             here ? "border-accent-text bg-accent text-on-accent" : "border-line text-muted"
                           } ${open ? "outline-2 outline-offset-2 outline-ink" : ""}`}

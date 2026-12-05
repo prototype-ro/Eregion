@@ -80,7 +80,7 @@ public class BracketCache {
 	}
 
 	private void store(UUID versionId) {
-		List<CardInput> cards = jdbc.sql("SELECT card_id, board, quantity FROM deck_version_cards WHERE version_id = :v")
+		List<CardInput> cards = jdbc.sql("SELECT card_id, board, SUM(quantity)::int AS quantity FROM deck_version_cards WHERE version_id = :v GROUP BY card_id, board")
 				.param("v", versionId)
 				.query((rs, n) -> new CardInput(rs.getObject("card_id", UUID.class), rs.getString("board"), rs.getInt("quantity")))
 				.list();

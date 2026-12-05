@@ -70,7 +70,7 @@ class ProxyServiceTest {
 		}
 
 		@Override
-		public Optional<Treatment> treatment(UUID deckId, UUID cardId) {
+		public Optional<Treatment> treatment(UUID deckId, UUID cardId, int copy) {
 			if (treatmentId == null) {
 				return Optional.empty();
 			}
@@ -79,15 +79,15 @@ class ProxyServiceTest {
 		}
 
 		@Override
-		public UUID record(UUID deckId, UUID cardId, Mode m, String instruction, Draft draft, String model) {
-			UUID treatment = upsertTreatment(deckId, cardId, m);
+		public UUID record(UUID deckId, UUID cardId, int copy, Mode m, String instruction, Draft draft, String model) {
+			UUID treatment = upsertTreatment(deckId, cardId, copy, m);
 			UUID generation = insertGeneration(treatment, instruction, draft, model);
 			setCurrent(treatment, generation);
 			return generation;
 		}
 
 		@Override
-		public UUID upsertTreatment(UUID deckId, UUID cardId, Mode m) {
+		public UUID upsertTreatment(UUID deckId, UUID cardId, int copy, Mode m) {
 			if (treatmentId == null) {
 				treatmentId = UUID.randomUUID();
 			}
@@ -96,12 +96,12 @@ class ProxyServiceTest {
 		}
 
 		@Override
-		public void addNote(UUID deckId, UUID cardId, String kind, String note, String prompt) {
+		public void addNote(UUID deckId, UUID cardId, int copy, String kind, String note, String prompt) {
 			noteList.add(new CardNote(kind, note, prompt, Instant.now()));
 		}
 
 		@Override
-		public List<CardNote> notes(UUID deckId, UUID cardId, int limit) {
+		public List<CardNote> notes(UUID deckId, UUID cardId, int copy, int limit) {
 			return List.copyOf(noteList.subList(Math.max(0, noteList.size() - limit), noteList.size()));
 		}
 
@@ -173,7 +173,7 @@ class ProxyServiceTest {
 		}
 
 		@Override
-		public List<Design> designs(UUID deckId, UUID exceptCardId, int limit) {
+		public List<Design> designs(UUID deckId, UUID exceptCardId, int exceptCopy, int limit) {
 			return designList;
 		}
 
@@ -190,7 +190,7 @@ class ProxyServiceTest {
 		}
 
 		@Override
-		public List<Pick> picks(UUID deckId, UUID exceptCardId) {
+		public List<Pick> picks(UUID deckId, UUID exceptCardId, int exceptCopy) {
 			return List.of(new Pick("Other Card", "Other Name", "Aelathir", "a bent iron crown"));
 		}
 	}
@@ -240,7 +240,7 @@ class ProxyServiceTest {
 		service.addLesson(USER, DECK, "Too gigantic: state human size and add --no giant.");
 		repo.designList = List.of(new Design("Sol Ring", "The Ring of Thror", "a dwarf king's ring", "a gold ring on a stone plinth"));
 
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 
 		assertThat(llm.lastUser).contains("# Deck rules").contains("Never add --v.")
 				.contains("# Lessons from earlier renders").contains("state human size")
@@ -249,10 +249,10 @@ class ProxyServiceTest {
 
 	@Test
 	void aRejectionReasonIsKeptWithTheTurnedDownPromptAndSentNextTime() {
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
-		String first = repo.treatment(DECK, CARD).orElseThrow().current().prompt();
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
+		String first = repo.treatment(DECK, CARD, 1).orElseThrow().current().prompt();
 
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false, false, null, false, Direction.NONE, "too generic");
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false, false, null, false, Direction.NONE, "too generic");
 
 		assertThat(repo.noteList).anySatisfy(n -> {
 			assertThat(n.kind()).isEqualTo("REJECT");
@@ -264,7 +264,7 @@ class ProxyServiceTest {
 
 	@Test
 	void aChosenCharacterAndAPickedPitchReachTheModelAndTheThread() {
-		Treatment t = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false, false, null, false,
+		Treatment t = service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false, false, null, false,
 				new Direction("cold and cruel", "Thranduil", "Elves", "Thranduil on an antlered throne in a dead wood"), null);
 
 		assertThat(llm.lastUser).contains("# The player's chosen character for this card").contains("Thranduil (Elves)")
@@ -275,7 +275,7 @@ class ProxyServiceTest {
 
 	@Test
 	void theChosenColoursGoIntoTheCardsThread() {
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false, false, null, false,
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false, false, null, false,
 				new Direction(null, null, null, null, List.of("Lórien gold", "silver-white"), "deep night blue"), null);
 
 		assertThat(repo.noteList).anySatisfy(n -> assertThat(n.note()).isEqualTo("Colours: Lórien gold, silver-white on deep night blue"));
@@ -284,7 +284,7 @@ class ProxyServiceTest {
 	@Test
 	void aRecurringReasonIsOfferedAsALessonUntilOneSaysIt() {
 		for (int i = 0; i < ProxyService.RECURRING; i++) {
-			repo.addNote(DECK, CARD, "REJECT", "too film-like", "p");
+			repo.addNote(DECK, CARD, 1, "REJECT", "too film-like", "p");
 		}
 		assertThat(service.artMemory(USER, DECK).recurringReasons()).containsExactly("too film-like");
 
@@ -298,7 +298,7 @@ class ProxyServiceTest {
 		var memory = service.saveCharacter(USER, DECK, "gríma", "Men", "a pallid stooped man in a raven-feather collar");
 
 		assertThat(memory.characters()).extracting(LibraryCharacter::design).containsExactly("a pallid stooped man in a raven-feather collar");
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 		assertThat(llm.lastUser).contains("# Character library").contains("raven-feather collar");
 
 		assertThat(service.deleteCharacter(USER, DECK, memory.characters().get(0).id()).characters()).isEmpty();
@@ -306,9 +306,9 @@ class ProxyServiceTest {
 
 	@Test
 	void editingThePartsKeepsTheStyleLineAndParameters() {
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 
-		Treatment edited = service.editParts(USER, DECK, CARD, new Parts("a pale elf king", "seated", "a dead wood", "", "", "low camera"));
+		Treatment edited = service.editParts(USER, DECK, CARD, 1, new Parts("a pale elf king", "seated", "a dead wood", "", "", "low camera"));
 
 		assertThat(edited.current().prompt()).startsWith("a pale elf king. seated. a dead wood. low camera.")
 				.contains("Magic: The Gathering card art style").endsWith("--ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
@@ -317,15 +317,15 @@ class ProxyServiceTest {
 
 	@Test
 	void aPromptWithoutPartsCannotBeRewrittenPartByPart() {
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 
-		assertThatThrownBy(() -> service.rewritePart(USER, DECK, CARD, "pose", "kneeling")).isInstanceOf(ApiException.class)
+		assertThatThrownBy(() -> service.rewritePart(USER, DECK, CARD, 1, "pose", "kneeling")).isInstanceOf(ApiException.class)
 				.hasMessageContaining("Generate again");
 	}
 
 	@Test
 	void aPremiseReachesTheModelAndIsKeptInTheHistory() {
-		Treatment treatment = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false, false, null, false, "a dark Thranduil");
+		Treatment treatment = service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false, false, null, false, "a dark Thranduil");
 
 		assertThat(llm.lastUser).contains("a dark Thranduil");
 		assertThat(treatment.current().instruction()).isEqualTo("Premise: a dark Thranduil");
@@ -336,22 +336,22 @@ class ProxyServiceTest {
 		service.saveArtRules(USER, DECK, "Never add --v.");
 		repo.designList = List.of(new Design("Sol Ring", null, "w", "a gold ring"));
 
-		service.generate(USER, DECK, CARD, Mode.RESKIN, null, false, false, false, null, true);
+		service.generate(USER, DECK, CARD, 1, Mode.RESKIN, null, false, false, false, null, true);
 
 		assertThat(llm.lastUser).contains("Never add --v.").doesNotContain("# Approved designs");
 	}
 
 	@Test
 	void confirmingApprovesTheCurrentDesignAndANewGenerationClearsIt() {
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 
-		assertThat(service.confirm(USER, DECK, CARD, true).confirmed()).isTrue();
-		assertThat(service.generate(USER, DECK, CARD, Mode.NICKNAME, "darker", false, false).confirmed()).isFalse();
+		assertThat(service.confirm(USER, DECK, CARD, 1, true).confirmed()).isTrue();
+		assertThat(service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, "darker", false, false).confirmed()).isFalse();
 	}
 
 	@Test
 	void confirmingNeedsAnExistingProxy() {
-		assertThatThrownBy(() -> service.confirm(USER, DECK, CARD, true)).isInstanceOf(ApiException.class);
+		assertThatThrownBy(() -> service.confirm(USER, DECK, CARD, 1, true)).isInstanceOf(ApiException.class);
 	}
 
 	@Test
@@ -376,7 +376,7 @@ class ProxyServiceTest {
 
 	@Test
 	void firstGenerationCreatesTheTreatmentAndMakesItCurrent() {
-		Treatment treatment = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		Treatment treatment = service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 
 		assertThat(treatment.mode()).isEqualTo(Mode.NICKNAME);
 		assertThat(treatment.current().nickname()).isEqualTo("Name1");
@@ -386,18 +386,18 @@ class ProxyServiceTest {
 
 	@Test
 	void refiningSendsThePreviousResultAndKeepsBothInHistory() {
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 
-		Treatment refined = service.generate(USER, DECK, CARD, Mode.NICKNAME, "make the armor darker", false, false);
+		Treatment refined = service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, "make the armor darker", false, false);
 
 		assertThat(llm.lastUser).contains("prompt 1").contains("make the armor darker");
 		assertThat(refined.current().prompt()).isEqualTo("prompt 2. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
-		assertThat(service.history(USER, DECK, CARD)).extracting(Generation::prompt).containsExactly("prompt 2. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out", "prompt 1. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
+		assertThat(service.history(USER, DECK, CARD, 1)).extracting(Generation::prompt).containsExactly("prompt 2. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out", "prompt 1. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
 	}
 
 	@Test
 	void anInstructionWithNothingToRefineJustGeneratesFresh() {
-		Treatment treatment = service.generate(USER, DECK, CARD, Mode.RESKIN, "make the armor darker", false, false);
+		Treatment treatment = service.generate(USER, DECK, CARD, 1, Mode.RESKIN, "make the armor darker", false, false);
 
 		assertThat(treatment.current().instruction()).isEqualTo("make the armor darker");
 		assertThat(llm.lastUser).doesNotContain("Previous result");
@@ -405,17 +405,17 @@ class ProxyServiceTest {
 
 	@Test
 	void anOlderGenerationCanBeMadeCurrent() {
-		Treatment first = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		Treatment first = service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 
-		Treatment back = service.setCurrent(USER, DECK, CARD, first.current().id());
+		Treatment back = service.setCurrent(USER, DECK, CARD, 1, first.current().id());
 
 		assertThat(back.current().prompt()).isEqualTo("prompt 1. Painterly digital fantasy illustration, Magic: The Gathering card art style, high detail --ar 5:7 --no text, watermark, signature, close-up, portrait crop, cropped head, muted colors, desaturated, washed out");
 	}
 
 	@Test
 	void anotherPlayersDeckLooksMissing() {
-		assertThatThrownBy(() -> service.generate(STRANGER, DECK, CARD, Mode.NICKNAME, null, false, false))
+		assertThatThrownBy(() -> service.generate(STRANGER, DECK, CARD, 1, Mode.NICKNAME, null, false, false))
 				.isInstanceOf(ApiException.class).hasMessageContaining("Deck not found");
 		assertThatThrownBy(() -> service.saveLore(STRANGER, DECK, "x", null)).isInstanceOf(ApiException.class);
 		assertThat(llm.calls).isZero();
@@ -423,45 +423,45 @@ class ProxyServiceTest {
 
 	@Test
 	void anUnknownCardIsRefusedBeforeTheModelIsAsked() {
-		assertThatThrownBy(() -> service.generate(USER, DECK, UUID.randomUUID(), Mode.NICKNAME, null, false, false))
+		assertThatThrownBy(() -> service.generate(USER, DECK, UUID.randomUUID(), 1, Mode.NICKNAME, null, false, false))
 				.isInstanceOf(ApiException.class).hasMessageContaining("Card not found");
 		assertThat(llm.calls).isZero();
 	}
 
 	@Test
 	void aGenerationThatBelongsToNoneOfThisCardsIsRefused() {
-		service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 
-		assertThatThrownBy(() -> service.setCurrent(USER, DECK, CARD, UUID.randomUUID()))
+		assertThatThrownBy(() -> service.setCurrent(USER, DECK, CARD, 1, UUID.randomUUID()))
 				.isInstanceOf(ApiException.class).hasMessageContaining("Generation not found");
 	}
 
 	@Test
 	void characterIsStoredWithTheGeneration() {
-		Treatment treatment = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		Treatment treatment = service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 
 		assertThat(treatment.current().character()).isEqualTo(new Character("T", "w", "r", "o", "s"));
 	}
 
 	@Test
 	void pickingAnOlderResultBringsItsModeBack() {
-		Treatment a = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
-		service.generate(USER, DECK, CARD, Mode.RESKIN, null, false, false);
+		Treatment a = service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
+		service.generate(USER, DECK, CARD, 1, Mode.RESKIN, null, false, false);
 
-		Treatment back = service.setCurrent(USER, DECK, CARD, a.current().id());
+		Treatment back = service.setCurrent(USER, DECK, CARD, 1, a.current().id());
 
 		assertThat(back.mode()).isEqualTo(Mode.NICKNAME);
 	}
 
 	@Test
 	void aStrangerCannotReadOrChangeAnything() {
-		Treatment mine = service.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false);
+		Treatment mine = service.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false);
 		int callsBefore = llm.calls;
 
 		assertThatThrownBy(() -> service.lore(STRANGER, DECK)).isInstanceOf(ApiException.class).hasMessageContaining("Deck not found");
 		assertThatThrownBy(() -> service.treatments(STRANGER, DECK)).isInstanceOf(ApiException.class).hasMessageContaining("Deck not found");
-		assertThatThrownBy(() -> service.history(STRANGER, DECK, CARD)).isInstanceOf(ApiException.class).hasMessageContaining("Deck not found");
-		assertThatThrownBy(() -> service.setCurrent(STRANGER, DECK, CARD, mine.current().id()))
+		assertThatThrownBy(() -> service.history(STRANGER, DECK, CARD, 1)).isInstanceOf(ApiException.class).hasMessageContaining("Deck not found");
+		assertThatThrownBy(() -> service.setCurrent(STRANGER, DECK, CARD, 1, mine.current().id()))
 				.isInstanceOf(ApiException.class).hasMessageContaining("Deck not found");
 		assertThat(llm.calls).isEqualTo(callsBefore);
 	}
@@ -481,7 +481,7 @@ class ProxyServiceTest {
 		};
 		var svc = new ProxyService(repo, new OneCard(), new ProxyPromptService(failing), failing);
 
-		assertThatThrownBy(() -> svc.generate(USER, DECK, CARD, Mode.NICKNAME, null, false, false)).isInstanceOf(ApiException.class).hasMessageContaining("down");
+		assertThatThrownBy(() -> svc.generate(USER, DECK, CARD, 1, Mode.NICKNAME, null, false, false)).isInstanceOf(ApiException.class).hasMessageContaining("down");
 		assertThat(repo.treatmentId).isNull();
 		assertThat(repo.generations).isEmpty();
 	}

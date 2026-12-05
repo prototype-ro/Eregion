@@ -1,4 +1,6 @@
 import { groupLines } from "@/lib/groups";
+import { lineKey } from "@/lib/groups";
+import { entryName } from "@/lib/entries";
 import type { DeckCardLine } from "@/lib/types";
 
 /**
@@ -22,8 +24,8 @@ export function PrintChecklist({ name, subtitle, lines, showOwned = false }: { n
               {group.title} ({group.lines.reduce((sum, line) => sum + line.quantity, 0)})
             </p>
             {group.lines.map((line) => (
-              <p key={`${line.cardId}-${line.board}`}>
-                ☐ {line.quantity} {line.name}
+              <p key={lineKey(line)}>
+                ☐ {line.quantity} {entryName(line.name, line.copy)}
                 {showOwned && line.owned < line.quantity ? `  (need ${line.quantity - line.owned})` : ""}
               </p>
             ))}

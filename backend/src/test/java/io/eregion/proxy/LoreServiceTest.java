@@ -114,7 +114,7 @@ class LoreServiceTest {
 		assertThatThrownBy(() -> service.lore(STRANGER, DECK)).isInstanceOf(ApiException.class);
 		assertThatThrownBy(() -> service.save(STRANGER, DECK, LoreDoc.empty())).isInstanceOf(ApiException.class);
 		assertThatThrownBy(() -> service.draft(STRANGER, DECK, "x")).isInstanceOf(ApiException.class);
-		assertThatThrownBy(() -> service.check(STRANGER, DECK, UUID.randomUUID())).isInstanceOf(ApiException.class);
+		assertThatThrownBy(() -> service.check(STRANGER, DECK, UUID.randomUUID(), 1)).isInstanceOf(ApiException.class);
 		assertThatThrownBy(() -> service.refine(STRANGER, DECK, LoreDoc.empty(), "the corruptor", "x")).isInstanceOf(ApiException.class);
 		assertThatThrownBy(() -> service.turn(STRANGER, DECK, LoreDoc.empty(), List.of(), "x")).isInstanceOf(ApiException.class);
 	}

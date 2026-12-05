@@ -7,12 +7,15 @@ const ART_FIELDS = ["printingId", "customPrintingId", "setCode", "setName", "col
  * When a list is imported into a deck that already has cards, a card that was in the deck keeps the art
  * that was chosen for it: the printing, or the player's own custom art. Cards that were not in the deck show
  * their default art. A card that had custom art wins over one that only had a printing, since custom art takes more effort to choose.
+ * Imported cards join a card's first entry, so the first entry's art wins over the art of its further entries.
  */
 export function inheritArt(previous: DeckCardLine[], incoming: DeckCardLine[]): { lines: DeckCardLine[]; inherited: number } {
   const chosen = new Map<string, DeckCardLine>();
   for (const line of previous) {
     const seen = chosen.get(line.cardId);
-    if (!seen || (seen.customPrintingId === null && line.customPrintingId !== null)) chosen.set(line.cardId, line);
+    const first = (entry: DeckCardLine) => !entry.copy || entry.copy === 1;
+    const better = !seen || (first(line) && !first(seen)) || (first(line) === first(seen) && seen.customPrintingId === null && line.customPrintingId !== null);
+    if (better) chosen.set(line.cardId, line);
   }
 
   let inherited = 0;

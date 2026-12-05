@@ -7,12 +7,16 @@ export interface AnalysisRequest {
   cards: Array<{ cardId: string; board: string; quantity: number }>;
 }
 
-/** What the server needs to analyse a deck: ids, boards and counts, nothing else. */
+/** What the server needs to analyse a deck: ids, boards and counts, nothing else. A card's separate entries count as one card. */
 export function analysisRequest(lines: DeckCardLine[]): AnalysisRequest {
-  const cards = lines
-    .filter((line) => ANALYSED.has(line.board) && line.quantity > 0)
-    .map((line) => ({ cardId: line.cardId, board: line.board, quantity: Math.min(line.quantity, 99) }));
-  return { cards };
+  const joined = new Map<string, { cardId: string; board: string; quantity: number }>();
+  for (const line of lines) {
+    if (!ANALYSED.has(line.board) || line.quantity <= 0) continue;
+    const key = `${line.board}:${line.cardId}`;
+    const seen = joined.get(key);
+    joined.set(key, { cardId: line.cardId, board: line.board, quantity: Math.min((seen?.quantity ?? 0) + line.quantity, 99) });
+  }
+  return { cards: [...joined.values()] };
 }
 
 /** The same deck in any order gives the same key, so a deck edited back to an earlier shape reuses that answer. */

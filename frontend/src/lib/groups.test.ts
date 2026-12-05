@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { comparator, groupLines, identityTitle, subtypes } from "./groups.ts";
+import { comparator, groupLines, identityTitle, lineKey, subtypes } from "./groups.ts";
 import type { Board, DeckCardLine } from "./types";
 
 let n = 0;
@@ -130,4 +130,10 @@ test("sort applies inside every group mode", () => {
   assert.deepEqual(names(groupLines(lines, "type", "mv")[0].lines), ["B", "A"]);
   assert.deepEqual(names(groupLines(lines, "color", "mv")[0].lines), ["B", "A"]);
   assert.deepEqual(names(groupLines(lines, "type", "mv", "desc")[0].lines), ["A", "B"]);
+});
+
+test("an entry's key adds its number only for a card's further entries", () => {
+  assert.equal(lineKey({ cardId: "n", board: "main" }), "n|main");
+  assert.equal(lineKey({ cardId: "n", board: "main", copy: 1 }), "n|main");
+  assert.equal(lineKey({ cardId: "n", board: "main", copy: 2 }), "n|main|2");
 });

@@ -178,4 +178,39 @@ class MergerTest {
 
 		assertThat(result.conflicts()).hasSize(1);
 	}
+
+	@Test
+	void entriesOfTheSameCardMergeOnTheirOwn() {
+		var first = main("Nazgûl", "Creature", 3, 2);
+		var second = custom(main("Nazgûl", "Creature", 3, 1), "Khamul").withCopy(2);
+
+		// Ours gave the first entry a printing, theirs added a second entry with its own art: both apply.
+		Result result = Merger.merge(List.of(first), List.of(printing(first, "LTR", "100")), List.of(first, second), NONE);
+
+		assertThat(result.conflicts()).isEmpty();
+		assertThat(result.merged()).extracting(line -> line.copy() + " " + line.setCode()).containsExactlyInAnyOrder("1 LTR", "2 custom");
+	}
+
+	@Test
+	void aConflictOnASecondEntryHasItsOwnKey() {
+		var base = main("Nazgûl", "Creature", 3, 1);
+		var ours = custom(base, "Witch-king").withCopy(2);
+		var theirs = custom(base, "Khamul").withCopy(2);
+
+		Result result = Merger.merge(List.of(base), List.of(base, ours), List.of(base, theirs), NONE);
+
+		assertThat(result.conflicts()).singleElement().satisfies(conflict -> {
+			assertThat(conflict.copy()).isEqualTo(2);
+			assertThat(conflict.key()).isEqualTo(base.cardId() + "|main|2");
+		});
+		Result resolved = Merger.merge(List.of(base), List.of(base, ours), List.of(base, theirs), Map.of(base.cardId() + "|main|2", Merger.THEIRS));
+		assertThat(resolved.merged()).extracting(DeckCardLine::setName).containsExactlyInAnyOrder("Test", "Khamul");
+	}
+
+	@Test
+	void aFirstEntryKeepsTheKeyItHadBeforeCardsHadEntries() {
+		var line = main("Nazgûl", "Creature", 3, 1);
+
+		assertThat(Merger.keyOf(line.cardId(), "main", 1)).isEqualTo(line.cardId() + "|main");
+	}
 }

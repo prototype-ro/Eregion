@@ -1,4 +1,6 @@
 import { ManaCost } from "@/components/Mana";
+import { lineKey } from "@/lib/groups";
+import { entryName } from "@/lib/entries";
 import type { CardChange, DeckDiff, PrintingChange, QuantityChange, TagChange } from "@/lib/types";
 import { knownRoles } from "@/lib/roles";
 
@@ -26,7 +28,7 @@ function Added({ change }: { change: CardChange }) {
   return (
     <li className="flex items-center justify-between gap-3 border-b border-line py-4 text-xl last:border-b-0">
       <span className="flex flex-wrap items-center gap-2.5">
-        {change.name}
+        {entryName(change.name, change.copy)}
         {change.quantity > 1 && <span className="font-mono text-sm text-muted">{change.quantity}x</span>}
         <BoardTag board={change.board} />
       </span>
@@ -39,7 +41,7 @@ function Removed({ change }: { change: CardChange }) {
   return (
     <li className="flex items-center justify-between gap-3 border-b border-line py-4 text-xl text-muted last:border-b-0">
       <span className="flex flex-wrap items-center gap-2.5 line-through">
-        {change.name}
+        {entryName(change.name, change.copy)}
         {change.quantity > 1 && <span className="font-mono text-sm">{change.quantity}x</span>}
         <BoardTag board={change.board} />
       </span>
@@ -52,7 +54,7 @@ function Changed({ change }: { change: QuantityChange }) {
   return (
     <li className="flex items-center justify-between gap-3 border-b border-line py-4 text-xl last:border-b-0">
       <span className="flex flex-wrap items-center gap-2.5">
-        {change.name}
+        {entryName(change.name, change.copy)}
         <BoardTag board={change.board} />
       </span>
       <span className="font-mono text-sm text-muted">
@@ -66,7 +68,7 @@ function Reprinted({ change }: { change: PrintingChange }) {
   return (
     <li className="flex items-center justify-between gap-3 border-b border-line py-4 text-xl last:border-b-0">
       <span className="flex flex-wrap items-center gap-2.5">
-        {change.name}
+        {entryName(change.name, change.copy)}
         <BoardTag board={change.board} />
       </span>
       <span className="font-mono text-sm text-muted">
@@ -80,7 +82,7 @@ function Retagged({ change }: { change: TagChange }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line py-4 text-xl last:border-b-0">
       <span className="flex flex-wrap items-center gap-2.5">
-        {change.name}
+        {entryName(change.name, change.copy)}
         <BoardTag board={change.board} />
       </span>
       <span className="flex flex-wrap gap-1.5 font-mono text-sm">
@@ -140,12 +142,12 @@ export function DiffView({ diff, showOwned = true }: { diff: DeckDiff; showOwned
       <div className="grid gap-x-14 gap-y-10 md:grid-cols-2">
         <ChangeList title={`Added in v${diff.toVersion}`} empty="No cards added.">
           {diff.added.map((change) => (
-            <Added key={`${change.cardId}|${change.board}`} change={change} />
+            <Added key={lineKey(change)} change={change} />
           ))}
         </ChangeList>
         <ChangeList title={`Removed from v${diff.fromVersion}`} empty="No cards removed.">
           {diff.removed.map((change) => (
-            <Removed key={`${change.cardId}|${change.board}`} change={change} />
+            <Removed key={lineKey(change)} change={change} />
           ))}
         </ChangeList>
       </div>
@@ -153,7 +155,7 @@ export function DiffView({ diff, showOwned = true }: { diff: DeckDiff; showOwned
       {diff.changed.length > 0 && (
         <ChangeList title="Quantity changed" empty="">
           {diff.changed.map((change) => (
-            <Changed key={`${change.cardId}|${change.board}`} change={change} />
+            <Changed key={lineKey(change)} change={change} />
           ))}
         </ChangeList>
       )}
@@ -161,7 +163,7 @@ export function DiffView({ diff, showOwned = true }: { diff: DeckDiff; showOwned
       {diff.printings.length > 0 && (
         <ChangeList title="Printing changed" empty="">
           {diff.printings.map((change) => (
-            <Reprinted key={`${change.cardId}|${change.board}`} change={change} />
+            <Reprinted key={lineKey(change)} change={change} />
           ))}
         </ChangeList>
       )}
@@ -169,7 +171,7 @@ export function DiffView({ diff, showOwned = true }: { diff: DeckDiff; showOwned
       {diff.tags.length > 0 && (
         <ChangeList title="Tags changed" empty="">
           {diff.tags.map((change) => (
-            <Retagged key={`${change.cardId}|${change.board}`} change={change} />
+            <Retagged key={lineKey(change)} change={change} />
           ))}
         </ChangeList>
       )}

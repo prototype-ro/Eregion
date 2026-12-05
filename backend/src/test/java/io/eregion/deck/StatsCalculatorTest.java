@@ -122,4 +122,15 @@ class StatsCalculatorTest {
 				main("Bolt", "Instant", 1, 1)));
 		assertThat(stats.types().keySet()).containsExactly("Planeswalker", "Creature", "Instant");
 	}
+
+	@Test
+	void aCardsSeparateEntriesShareTheCopiesOwned() {
+		var first = Lines.line("Nazgûl", "Creature", 3, "main", 2, 1);
+		var second = Lines.line("Nazgûl", "Creature", 3, "main", 1, 1).withCopy(2);
+
+		var stats = StatsCalculator.compute(java.util.List.of(first, second));
+
+		assertThat(stats.owned()).isEqualTo(1);
+		assertThat(stats.missing()).isEqualTo(2);
+	}
 }

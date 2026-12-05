@@ -163,4 +163,32 @@ class DeckDifferTest {
 
 		assertThat(DeckDiffer.diff(1, List.of(ring), 2, List.of(ring)).printings()).isEmpty();
 	}
+
+	@Test
+	void aSecondEntryOfACardIsAnAdditionOfItsOwn() {
+		var first = main("Nazgûl", "Creature", 3, 2);
+		var second = custom(main("Nazgûl", "Creature", 3, 1), "Khamul").withCopy(2);
+
+		DeckDiff diff = DeckDiffer.diff(1, List.of(first), 2, List.of(first, second));
+
+		assertThat(diff.changed()).isEmpty();
+		assertThat(diff.added()).singleElement().satisfies(added -> {
+			assertThat(added.copy()).isEqualTo(2);
+			assertThat(added.quantity()).isEqualTo(1);
+		});
+		assertThat(diff.stats().totalDelta()).isEqualTo(1);
+	}
+
+	@Test
+	void eachEntryReportsItsOwnArtChange() {
+		var first = main("Nazgûl", "Creature", 3, 1);
+		var second = first.withCopy(2);
+
+		DeckDiff diff = DeckDiffer.diff(1, List.of(first, second), 2, List.of(first, custom(second, "Khamul")));
+
+		assertThat(diff.printings()).singleElement().satisfies(change -> {
+			assertThat(change.copy()).isEqualTo(2);
+			assertThat(change.to()).isEqualTo("Custom: Khamul");
+		});
+	}
 }

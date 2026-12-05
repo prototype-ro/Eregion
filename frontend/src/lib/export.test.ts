@@ -92,3 +92,18 @@ test("csv neutralises a tag that a spreadsheet would run as a formula", () => {
   assert.equal(csvText("-1+1"), "'-1+1");
   assert.equal(csvText("ramp; draw"), "ramp; draw");
 });
+
+test("a card's separate entries add up, except where the format names different printings", () => {
+  const nazgul = [
+    line({ name: "Nazgûl", quantity: 2, setCode: "ltr", collectorNumber: "100" }),
+    line({ name: "Nazgûl", quantity: 1, setCode: "ltr", collectorNumber: "335", copy: 2 }),
+    line({ name: "Nazgûl", quantity: 1, customPrintingId: "art", setCode: "custom", setName: "Khamul", copy: 3 }),
+  ];
+
+  assert.equal(exportDeck(nazgul, "plain", "Nine").text, "Deck\n4 Nazgûl");
+  assert.equal(exportDeck(nazgul, "mtgo", "Nine").text, "4 Nazgûl");
+  assert.equal(exportDeck(nazgul, "sets", "Nine").text, "Deck\n2 Nazgûl (LTR) 100\n1 Nazgûl (LTR) 335\n1 Nazgûl");
+  assert.equal(exportDeck(nazgul, "arena", "Nine").text, "Deck\n2 Nazgûl (LTR) 100\n1 Nazgûl (LTR) 335\n1 Nazgûl");
+  assert.equal(exportDeck(nazgul, "csv", "Nine").text.split("\n").length, 4);
+  assert.equal(exportDeck(nazgul, "plain", "Nine").cards, 4);
+});

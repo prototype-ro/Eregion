@@ -442,7 +442,7 @@ public class DeckRepository {
 		jdbc.sql("UPDATE deck_versions SET parent_version_id = :parent WHERE id = :id")
 				.param("parent", row.parentId()).param("id", row.id()).update();
 		jdbc.sql("""
-				INSERT INTO deck_version_cards (version_id, card_id, board, quantity, printing_id, tags, custom_printing_id, price_usd)
+				INSERT INTO deck_version_cards (version_id, card_id, board, quantity, printing_id, tags, custom_printing_id, price_usd, copy)
 				SELECT :id, (e->>'card_id')::uuid, e->>'board', (e->>'quantity')::int,
 				       -- Art or a printing removed since the delete comes back as the card's default instead of failing.
 				       CASE WHEN EXISTS (SELECT 1 FROM card_printings pr WHERE pr.scryfall_id = (e->>'printing_id')::uuid)
@@ -450,7 +450,9 @@ public class DeckRepository {
 				       ARRAY(SELECT jsonb_array_elements_text(COALESCE(e->'tags', '[]'::jsonb))),
 				       CASE WHEN EXISTS (SELECT 1 FROM custom_printings cp WHERE cp.id = (e->>'custom_printing_id')::uuid)
 				            THEN (e->>'custom_printing_id')::uuid END,
-				       (e->>'price_usd')::numeric
+				       (e->>'price_usd')::numeric,
+				       -- Versions trashed before cards had further entries hold copy 1 only.
+				       COALESCE((e->>'copy')::smallint, 1)
 				  FROM trashed_versions t, jsonb_array_elements(t.cards) e
 				 WHERE t.id = :id
 				""").param("id", row.id()).update();
@@ -484,7 +486,7 @@ public class DeckRepository {
 	/** Where a card sits in every version of a deck, oldest first. Versions without the card are not listed. */
 	public List<DeckDtos.CardAppearance> cardHistory(UUID deckId, UUID cardId) {
 		return jdbc.sql("""
-				SELECT v.version_number, dc.board, dc.quantity, dc.tags,
+				SELECT v.version_number, dc.board, dc.quantity, dc.tags, dc.copy,
 				       CASE WHEN cp.id IS NOT NULL THEN 'Custom: ' || cp.label
 				            ELSE trim(COALESCE(p.set_code, c.set_code) || ' ' || COALESCE(p.collector_number, c.collector_number)) END AS printing
 				  FROM deck_versions v
@@ -493,14 +495,14 @@ public class DeckRepository {
 				  LEFT JOIN card_printings p ON p.scryfall_id = dc.printing_id
 				  LEFT JOIN custom_printings cp ON cp.id = dc.custom_printing_id
 				 WHERE v.deck_id = :deck
-				 ORDER BY v.version_number, dc.board
+				 ORDER BY v.version_number, dc.board, dc.copy
 				""")
 				.param("deck", deckId)
 				.param("card", cardId)
 				.query((rs, n) -> {
 					java.sql.Array tags = rs.getArray("tags");
 					return new DeckDtos.CardAppearance(rs.getInt("version_number"), rs.getString("board"), rs.getInt("quantity"),
-							rs.getString("printing"), tags == null ? List.of() : List.of((String[]) tags.getArray()));
+							rs.getString("printing"), tags == null ? List.of() : List.of((String[]) tags.getArray()), rs.getInt("copy"));
 				})
 				.list();
 	}
@@ -651,8 +653,8 @@ public class DeckRepository {
 
 	public void insertVersionCards(UUID versionId, List<DeckCardInput> cards) {
 		template.batchUpdate(
-				"INSERT INTO deck_version_cards (version_id, card_id, board, quantity, printing_id, tags, custom_printing_id)"
-						+ " VALUES (?, ?, ?, ?, ?, ?, ?)",
+				"INSERT INTO deck_version_cards (version_id, card_id, board, quantity, printing_id, tags, custom_printing_id, copy)"
+						+ " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 				new BatchPreparedStatementSetter() {
 					@Override
 					public void setValues(PreparedStatement ps, int i) throws SQLException {
@@ -665,6 +667,7 @@ public class DeckRepository {
 						List<String> tags = card.tags() == null ? List.of() : card.tags();
 						ps.setArray(6, ps.getConnection().createArrayOf("text", tags.toArray(new String[0])));
 						ps.setObject(7, card.customPrintingId());
+						ps.setInt(8, card.copy());
 					}
 
 					@Override
@@ -710,11 +713,11 @@ public class DeckRepository {
 				       (SELECT COUNT(*) FROM deck_version_cards n
 				         WHERE n.version_id = v.id AND v.parent_version_id IS NOT NULL
 				           AND NOT EXISTS (SELECT 1 FROM deck_version_cards o WHERE o.version_id = v.parent_version_id
-				                            AND o.card_id = n.card_id AND o.board = n.board)) AS added,
+				                            AND o.card_id = n.card_id AND o.board = n.board AND o.copy = n.copy)) AS added,
 				       (SELECT COUNT(*) FROM deck_version_cards o
 				         WHERE o.version_id = v.parent_version_id
 				           AND NOT EXISTS (SELECT 1 FROM deck_version_cards n WHERE n.version_id = v.id
-				                            AND n.card_id = o.card_id AND n.board = o.board)) AS removed,
+				                            AND n.card_id = o.card_id AND n.board = o.board AND n.copy = o.copy)) AS removed,
 				       COALESCE(SUM(dc.quantity) FILTER (WHERE dc.board IN ('commander', 'main')), 0) AS card_count,
 				       COALESCE(SUM(c.mana_value * dc.quantity)
 				                FILTER (WHERE dc.board IN ('commander', 'main') AND c.primary_type <> 'Land'), 0) AS mv_sum,
@@ -770,7 +773,7 @@ public class DeckRepository {
 				       CASE WHEN cp.id IS NOT NULL THEN cp.label ELSE COALESCE(p.set_name, c.set_name) END AS set_name,
 				       CASE WHEN cp.id IS NOT NULL THEN '' ELSE COALESCE(p.collector_number, c.collector_number) END AS collector_number,
 				       COALESCE(dc.price_usd, CASE WHEN p.scryfall_id IS NOT NULL THEN p.price_usd ELSE c.price_usd END) AS price_usd,
-				       dc.board, dc.quantity,
+				       dc.board, dc.quantity, dc.copy,
 				       -- Basic lands are never something to buy, so they always count as owned.
 				       CASE WHEN c.type_line LIKE 'Basic %' THEN GREATEST(dc.quantity, COALESCE(e.quantity, 0)) ELSE COALESCE(e.quantity, 0) END AS owned,
 				       dc.tags,
@@ -783,7 +786,7 @@ public class DeckRepository {
 				  LEFT JOIN collection_entries e ON e.card_id = c.id AND e.user_id = :user
 				 WHERE dc.version_id = :version
 				 ORDER BY CASE dc.board WHEN 'commander' THEN 0 WHEN 'main' THEN 1 WHEN 'maybe' THEN 2 WHEN 'considering' THEN 3 ELSE 4 END,
-				          c.name
+				          c.name, dc.copy
 				""")
 				.param("version", versionId)
 				.param("user", userId)
@@ -903,6 +906,7 @@ public class DeckRepository {
 				rs.getString("role_source"),
 				io.eregion.card.FunctionalTagSql.secondary(rs),
 				rs.getBoolean("has_back_face"),
-				rs.getBoolean("game_changer"));
+				rs.getBoolean("game_changer"),
+				rs.getInt("copy"));
 	}
 }

@@ -2,7 +2,8 @@
 
 import { DotsThree, Minus, Plus } from "@phosphor-icons/react";
 import { copiesLabel, copiesSpoken } from "@/lib/copies";
-import { stdIcon } from "@/lib/ui";
+import { entryName, entryOf, splitCards } from "@/lib/entries";
+import { STD_TAG, stdIcon } from "@/lib/ui";
 import { lineKey, type LineGroup } from "@/lib/groups";
 import type { DeckCardLine } from "@/lib/types";
 import { GameChangerBadge } from "./GameChangerBadge";
@@ -28,6 +29,25 @@ export interface ViewProps {
   hideGroupHeaders?: boolean;
   /** One copy more or fewer, from the row's own stepper. Left out, the list has no stepper. */
   onQuantity?: (line: DeckCardLine, delta: number) => void;
+}
+
+/** Which entry of its card a line is, or null when the card has one entry only: only split cards say it. */
+export function shownEntry(line: DeckCardLine, split: Set<string>): number | null {
+  const number = entryOf(line);
+  return number > 1 || split.has(line.cardId) ? number : null;
+}
+
+/** "#2": tells apart the entries of a card that is in the deck with more than one art. */
+export function EntryChip({ entry, overArt = false }: { entry: number | null; overArt?: boolean }) {
+  if (entry === null) return null;
+  return (
+    <span
+      title={`Entry ${entry} of this card, with art of its own`}
+      className={overArt ? `${STD_TAG.overArt} px-1.5 py-px text-[11px]` : "rounded-full border border-line px-2 py-px font-mono text-xs text-muted"}
+    >
+      #{entry}
+    </span>
+  );
 }
 
 /**
@@ -67,7 +87,7 @@ export function DotsButton({
   );
 }
 
-function Row({ line, selected, isNew, checkCollection, readOnly, showRoles, onSelect, onMenu, onQuantity }: { line: DeckCardLine; selected: boolean; isNew: boolean; checkCollection: boolean; readOnly: boolean; showRoles: boolean; onSelect: ViewProps["onSelect"]; onMenu: ViewProps["onMenu"]; onQuantity?: ViewProps["onQuantity"] }) {
+function Row({ line, entry, selected, isNew, checkCollection, readOnly, showRoles, onSelect, onMenu, onQuantity }: { line: DeckCardLine; entry: number | null; selected: boolean; isNew: boolean; checkCollection: boolean; readOnly: boolean; showRoles: boolean; onSelect: ViewProps["onSelect"]; onMenu: ViewProps["onMenu"]; onQuantity?: ViewProps["onQuantity"] }) {
   const needs = checkCollection && line.owned < line.quantity;
   return (
     <li
@@ -95,6 +115,7 @@ function Row({ line, selected, isNew, checkCollection, readOnly, showRoles, onSe
         <span className="flex min-w-0 flex-col gap-1">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="min-w-0">{line.name}</span>
+            <EntryChip entry={entry} />
             {line.gameChanger && <GameChangerBadge />}
             {isNew && <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs font-bold text-on-accent">New</span>}
             {needs && <span className="rounded-full border border-add-line px-2.5 py-0.5 text-xs text-add-text">Need</span>}
@@ -113,10 +134,10 @@ function Row({ line, selected, isNew, checkCollection, readOnly, showRoles, onSe
       {/* One more or fewer copy without opening the menu. Shown on hover and while a key is on the row, so the list stays quiet. */}
       {!readOnly && onQuantity && line.board !== "commander" && (
         <span className="flex opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(pointer:coarse)]:opacity-100">
-          <button type="button" onClick={() => onQuantity(line, -1)} aria-label={`One fewer ${line.name}`} className={`${stdIcon("md", "quiet")} -my-px`}>
+          <button type="button" onClick={() => onQuantity(line, -1)} aria-label={`One fewer ${entryName(line.name, line.copy)}`} className={`${stdIcon("md", "quiet")} -my-px`}>
             <Minus size={14} weight="bold" aria-hidden />
           </button>
-          <button type="button" onClick={() => onQuantity(line, 1)} aria-label={`One more ${line.name}`} className={`${stdIcon("md", "quiet")} -my-px`}>
+          <button type="button" onClick={() => onQuantity(line, 1)} aria-label={`One more ${entryName(line.name, line.copy)}`} className={`${stdIcon("md", "quiet")} -my-px`}>
             <Plus size={14} weight="bold" aria-hidden />
           </button>
         </span>
@@ -136,10 +157,12 @@ export function CardList({ groups, selectedKey, newKeys, checkCollection, readOn
   }
   const counts = groups.map((group) => group.lines.reduce((sum, line) => sum + line.quantity, 0));
   const total = counts.reduce((sum, count) => sum + count, 0);
+  const split = splitCards(groups.flatMap((group) => group.lines));
   const renderRow = (line: (typeof groups)[number]["lines"][number]) => (
     <Row
       key={lineKey(line)}
       line={line}
+      entry={shownEntry(line, split)}
       selected={selectedKey === lineKey(line)}
       isNew={newKeys.has(lineKey(line))}
       checkCollection={checkCollection}

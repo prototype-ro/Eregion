@@ -243,7 +243,12 @@ export function groupLines(lines: DeckCardLine[], mode: GroupMode, sort: SortMod
   return groups;
 }
 
-export const lineKey = (line: Pick<DeckCardLine, "cardId" | "board">) => `${line.cardId}|${line.board}`;
+/**
+ * An entry's key: card and board, and the entry number for a card's further entries. The first entry's key is the one
+ * lines had before cards had entries, and the server's merge choices use the same keys.
+ */
+export const lineKey = (line: Pick<DeckCardLine, "cardId" | "board" | "copy">) =>
+  line.copy && line.copy > 1 ? `${line.cardId}|${line.board}|${line.copy}` : `${line.cardId}|${line.board}`;
 
 /** Every tag used in the deck, alphabetical, for suggestions. */
 export function allTags(lines: DeckCardLine[]): string[] {

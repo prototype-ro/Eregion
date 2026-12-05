@@ -108,7 +108,7 @@ public class DeckService {
 		String name = (source.name().length() > 80 - suffix.length() ? source.name().substring(0, 80 - suffix.length()) : source.name()) + suffix;
 		VersionRow latest = decks.findLatestVersion(deckId).orElse(null);
 		List<DeckCardInput> cards = latest == null ? List.of() : decks.versionLines(latest.id(), userId).stream()
-				.map(line -> new DeckCardInput(line.cardId(), line.quantity(), line.board(), line.printingId(), line.tags(), line.customPrintingId()))
+				.map(DeckCardLine::toInput)
 				.toList();
 		String note = latest == null ? null : "Copied from " + source.name() + ", version " + latest.number();
 		return create(userId, new CreateDeckRequest(name, source.format(), note, cards));
@@ -390,7 +390,7 @@ public class DeckService {
 		Merger.Result result = Merger.merge(ctx.base(), ctx.ours(), ctx.theirLines(), Map.of());
 		DeckDiff changes = DeckDiffer.diff(ctx.main().number(), ctx.ours(), ctx.theirs().number(), result.merged());
 		List<MergeConflict> conflicts = result.conflicts().stream()
-				.map(c -> new MergeConflict(c.cardId(), c.name(), c.board(), side(c.base()), side(c.ours()), side(c.theirs())))
+				.map(c -> new MergeConflict(c.cardId(), c.name(), c.board(), side(c.base()), side(c.ours()), side(c.theirs()), c.copy()))
 				.toList();
 		return new MergePreview(ctx.source().name(), ctx.theirs().number(), ctx.main().number(), ctx.baseNumber(), ctx.upToDate(),
 				changes, conflicts);
@@ -431,7 +431,7 @@ public class DeckService {
 		}
 
 		List<DeckCardInput> inputs = result.merged().stream()
-				.map(line -> new DeckCardInput(line.cardId(), line.quantity(), line.board(), line.printingId(), line.tags(), line.customPrintingId()))
+				.map(DeckCardLine::toInput)
 				.toList();
 		String into = "main".equals(ctx.main().branchName()) ? "the main deck" : ctx.main().branchName();
 		String note = request.note() == null || request.note().isBlank() ? "Brought " + ctx.source().name() + " into " + into : request.note();
@@ -614,7 +614,7 @@ public class DeckService {
 
 		for (DeckCardInput card : cards) {
 			Board board = Board.fromDb(card.board());
-			if (!seen.add(card.cardId() + "|" + board.db())) {
+			if (!seen.add(Merger.keyOf(card.cardId(), board.db(), card.copy()))) {
 				throw ApiException.badRequest("A card appears twice on the " + board.db() + " board. Use quantity instead.");
 			}
 			if (board == Board.COMMANDER) {
@@ -661,7 +661,7 @@ public class DeckService {
 			else if (printing != null && !card.cardId().equals(owners.get(printing))) {
 				throw ApiException.badRequest("That printing is not one of this card's printings: " + cardLabel(names, card.cardId()));
 			}
-			prepared.add(new DeckCardInput(card.cardId(), card.quantity(), card.board(), printing, cleanTags(card.tags()), custom));
+			prepared.add(new DeckCardInput(card.cardId(), card.quantity(), card.board(), printing, cleanTags(card.tags()), custom, card.copy()));
 		}
 		return prepared;
 	}
