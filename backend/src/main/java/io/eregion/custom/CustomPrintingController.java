@@ -50,6 +50,8 @@ public class CustomPrintingController {
 	private final CustomPrintingRepository repository;
 	private final CardRepository cards;
 	private final RateLimits limits;
+	/** Admins (EREGION_ADMIN_EMAILS) skip the per-player limits, so the site's owner can keep a deck's whole proxy set. The site limit still applies. */
+	private final io.eregion.admin.AdminAccess admins;
 	private final ArtStorage storage;
 	/** All of one player's images together, so many large files cannot fill the database. Zero: no limit per player. */
 	private final long maxPerUserBytes;
@@ -57,10 +59,11 @@ public class CustomPrintingController {
 	private final long maxSiteBytes;
 
 	public CustomPrintingController(CustomPrintingRepository repository, CardRepository cards, RateLimits limits, ArtStorage storage,
-			@Value("${eregion.art.per-user-mb:100}") long perUserMb, @Value("${eregion.art.site-mb:20480}") long siteMb) {
+			io.eregion.admin.AdminAccess admins, @Value("${eregion.art.per-user-mb:100}") long perUserMb, @Value("${eregion.art.site-mb:20480}") long siteMb) {
 		this.repository = repository;
 		this.cards = cards;
 		this.limits = limits;
+		this.admins = admins;
 		this.storage = storage;
 		this.maxPerUserBytes = perUserMb * 1024 * 1024;
 		this.maxSiteBytes = siteMb * 1024 * 1024;
@@ -92,14 +95,15 @@ public class CustomPrintingController {
 		}
 		byte[] data = file.getBytes();
 		String type = ImageSniffer.contentType(data).orElseThrow(() -> ApiException.badRequest("Only PNG, JPEG and WebP images are accepted"));
-		if (repository.count(userId) >= MAX_PER_USER) {
+		boolean admin = admins.isAdmin(userId);
+		if (!admin && repository.count(userId) >= MAX_PER_USER) {
 			throw ApiException.conflict("You can keep up to " + MAX_PER_USER + " custom arts. Delete some first");
 		}
 		int[] size = ImageSniffer.dimensions(data, type).orElseThrow(() -> ApiException.badRequest("That image could not be read. Save it again as PNG, JPEG or WebP"));
 		if (size[0] < 1 || size[1] < 1 || size[0] > MAX_SIDE || size[1] > MAX_SIDE || (long) size[0] * size[1] > MAX_PIXELS) {
 			throw ApiException.badRequest("Images can be at most " + MAX_SIDE + " pixels on a side and 25 megapixels. This one is " + size[0] + " x " + size[1]);
 		}
-		if (maxPerUserBytes > 0 && repository.totalBytes(userId) + data.length > maxPerUserBytes) {
+		if (!admin && maxPerUserBytes > 0 && repository.totalBytes(userId) + data.length > maxPerUserBytes) {
 			throw ApiException.conflict("Your custom art takes up the " + maxPerUserBytes / (1024 * 1024) + " MB you can use. Delete some first");
 		}
 		long site = repository.siteBytes();

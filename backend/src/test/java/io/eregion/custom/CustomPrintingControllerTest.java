@@ -42,7 +42,8 @@ class CustomPrintingControllerTest extends PostgresTest {
 	void upload_storesTheCustomPrinting() throws Exception {
 		CustomPrintingRepository repository = new CustomPrintingRepository(jdbc);
 		CardRepository cards = new CardRepository(jdbc);
-		CustomPrintingController controller = new CustomPrintingController(repository, cards, noLimits(), new ArtStorage(jdbc, new io.eregion.common.AdvisoryLock(dataSource), (ArtStore) null), 100, 20480);
+		CustomPrintingController controller = new CustomPrintingController(repository, cards, noLimits(), new ArtStorage(jdbc, new io.eregion.common.AdvisoryLock(dataSource), (ArtStore) null),
+				new io.eregion.admin.AdminAccess(new io.eregion.auth.UserRepository(jdbc), ""), 100, 20480);
 
 		UUID userId = newUser("custom-upload@example.com");
 		Card card = cards.upsert(card("Upload Test Card"));
@@ -54,6 +55,44 @@ class CustomPrintingControllerTest extends PostgresTest {
 		assertThat(created.cardId()).isEqualTo(card.id());
 		assertThat(created.label()).isEqualTo("My Art");
 		assertThat(repository.findOwned(created.id(), userId)).isPresent();
+	}
+
+	/** Gives the player art that already fills both per-player limits: 300 images and, with a 1 MB limit, 2 MB. */
+	private static void fillUp(UUID userId, UUID cardId) {
+		jdbc.sql("""
+				INSERT INTO custom_printings (user_id, card_id, label, content_type, data, size_bytes)
+				SELECT :user, :card, 'old ' || n, 'image/png', '\\x00'::bytea, CASE WHEN n = 1 THEN 2 * 1024 * 1024 ELSE 1 END
+				  FROM generate_series(1, 300) AS n
+				""").param("user", userId).param("card", cardId).update();
+	}
+
+	private static CustomPrintingController controller(String adminEmails) {
+		return new CustomPrintingController(new CustomPrintingRepository(jdbc), new CardRepository(jdbc), noLimits(),
+				new ArtStorage(jdbc, new io.eregion.common.AdvisoryLock(dataSource), (ArtStore) null),
+				new io.eregion.admin.AdminAccess(new io.eregion.auth.UserRepository(jdbc), adminEmails), 1, 20480);
+	}
+
+	@Test
+	void anAdminIsHeldOnlyToTheSiteLimit() throws Exception {
+		String email = "art-admin-" + UUID.randomUUID() + "@example.com";
+		UUID admin = newUser(email);
+		Card card = new CardRepository(jdbc).upsert(card("Admin Art Card " + UUID.randomUUID()));
+		fillUp(admin, card.id());
+
+		CustomPrinting created = controller(email).upload(jwtFor(admin), card.id(), new MockMultipartFile("file", "art.png", "image/png", PNG), "One more");
+
+		assertThat(created.label()).isEqualTo("One more");
+	}
+
+	@Test
+	void anyoneElseKeepsThePerPlayerLimits() {
+		UUID player = newUser("art-player-" + UUID.randomUUID() + "@example.com");
+		Card card = new CardRepository(jdbc).upsert(card("Player Art Card " + UUID.randomUUID()));
+		fillUp(player, card.id());
+
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller("someone-else@example.com")
+				.upload(jwtFor(player), card.id(), new MockMultipartFile("file", "art.png", "image/png", PNG), "One more"))
+				.isInstanceOf(io.eregion.common.ApiException.class).hasMessageContaining("300 custom arts");
 	}
 
 	private static RateLimits noLimits() {
