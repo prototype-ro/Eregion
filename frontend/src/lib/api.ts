@@ -63,7 +63,8 @@ export async function api<T>(path: string, { method = "GET", body, timeoutMs }: 
       // A server failure carries the id that finds it in the logs, worth quoting when writing in about it.
       if (problem.requestId) message = `${message} (reference ${String(problem.requestId).slice(0, 8)})`;
     } catch {
-      // Not JSON, keep the status text.
+      // Not JSON, keep the status text. The host in front of the API answers a body that is too big with plain text.
+      if (response.status === 413) message = "That file is too big to send. Try a smaller one.";
     }
     throw new ApiError(response.status, message, fields);
   }

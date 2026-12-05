@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { prepareArt } from "@/lib/artUpload";
 import { customArtUrl } from "@/lib/links";
 import type { CustomPrinting } from "@/lib/types";
 
@@ -16,10 +17,10 @@ export function artProblem(file: File): string | null {
   return null;
 }
 
-/** Uploads one image as custom art for a card. */
+/** Uploads one image as custom art for a card. A file too big for the way to the server is sent as WebP (see prepareArt). */
 export async function uploadArt(cardId: string, file: File, label: string): Promise<CustomPrinting> {
   const form = new FormData();
-  form.append("file", file);
+  form.append("file", await prepareArt(file));
   form.append("label", label);
   return api<CustomPrinting>(`/api/cards/${cardId}/custom-printings`, { method: "POST", body: form });
 }
