@@ -40,7 +40,7 @@ interface LobbySeat {
 | GET | `/lobbies` | | the caller's open lobbies |
 | GET | `/lobbies/{code}` | | anyone signed in with the code may read |
 | POST | `/lobbies/{code}/join` | | 409 when full or started |
-| POST | `/lobbies/{code}/leave` | | host leaving closes the lobby |
+| POST | `/lobbies/{code}/leave` | | host leaving before the start closes the lobby; after the start the host only loses their seat |
 | PUT | `/lobbies/{code}/seat` | `{ deckId?, ready? }` | own seat; deck must be the caller's; changing deck clears ready |
 | POST | `/lobbies/{code}/kick` | `{ userId }` | host only |
 | POST | `/lobbies/{code}/start` | `{ engine, room }` | host only; needs 2+ seats, all ready |
@@ -75,13 +75,16 @@ Open lobbies with no change for 12 hours are closed.
 - Join: 409 when full, started or closed; joining twice is a no-op 200; a kicked player gets 403.
 - Kick: 409 after the start, 400 on yourself, 404 when the user is not seated.
 - Leave: after the start the player loses the seat (deck leaves the export, art is no longer
-  shared); leaving when not seated or when closed is a no-op 200.
+  shared); leaving when not seated or when closed is a no-op 200. This includes the host: the
+  lobby stays started for the others, and the seat stays in the game's roster, so the bridge may
+  still name it among the winners.
 - `PUT seat`: a missing or null `deckId` means no change (a deck cannot be cleared); `ready` sent
   together with a new deck wins over the reset; the deck must be the caller's, saved, not in
   the trash, with cards in main or commander, and a commander lobby needs a commander;
   ready without a deck is 400.
 - Start: 403 for non-hosts; 409 with a readable reason when someone is not ready or a deck
-  became unusable. Each deck is fixed at its latest version at start; later edits do not
+  became unusable. Each deck is fixed at the version the start checked (a save during the start cannot reach the
+  game unchecked); later edits do not
   reach the game.
 - Seat numbers stay put while seated; a freed seat goes to the next joiner, so gaps happen.
 - `/decks`: 409 before the start, 403 for anyone not seated. Cards ordered commander first, then
@@ -114,6 +117,8 @@ default of each; resolution is deck, then account default, then none.
 - `GET /bridge/lobbies/{code}`: `{ lobby: Lobby, decks: DeckExport[] }`, `you` false. 409 before
   start or once closed. `POST /bridge/lobbies/{code}/finished` `{ winners: number[] }` (seat
   numbers, empty = draw): closes the lobby, sets `Lobby.result = { winners, finishedAt }`;
+  winners must be seats the game started with, including players who left since (any other
+  seat is 400 `Seat N was not in this game`);
   repeating the same result is a no-op 200, a different one 409.
 - Both bridge paths need header `X-Eregion-Bridge-Secret` = `EREGION_PLAY_BRIDGE_SECRET` and
   answer an empty 404 otherwise; no player login can reach them.
@@ -126,7 +131,8 @@ default of each; resolution is deck, then account default, then none.
 - `GET /api/decks/{deckId}/look` and both PUTs return `{ sleeveId, playmatId }`; a field left out
   is unchanged, null clears, unknown fields are 400. Wrong kind 400, not yours 404.
 - Uploads share custom art's rules and its storage budget (100 MB per player together); at most
-  40 looks per player. Big files should go through the browser's WebP step (`lib/artUpload.ts`).
+  40 looks per player (count and bytes hold when uploads arrive at once; the site budget can be
+  passed by at most the uploads arriving in the same instant). Big files should go through the browser's WebP step (`lib/artUpload.ts`).
 - Resolved live: any change bumps the version of every open or started lobby the player sits in.
 - A tablemate can load only the seat's resolved image of each kind, only while seated together.
 - Open: a deck cannot choose "none" over an account default; no admin moderation for looks; a

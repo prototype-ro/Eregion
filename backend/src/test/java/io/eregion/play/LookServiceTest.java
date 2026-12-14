@@ -70,7 +70,8 @@ class LookServiceTest extends PostgresTest {
 	/** The shared upload rules, images kept in the database. */
 	static LookService looks(String adminEmails, long perUserMb) {
 		ArtStorage storage = new ArtStorage(jdbc, new AdvisoryLock(dataSource), "database", "", "auto", "", "", "", true);
-		ArtUploads uploads = new ArtUploads(jdbc, storage, new AdminAccess(new UserRepository(jdbc), adminEmails), perUserMb, 20480);
+		ArtUploads uploads = new ArtUploads(jdbc, storage, new AdminAccess(new UserRepository(jdbc), adminEmails),
+				new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource), perUserMb, 20480);
 		return new LookService(new LookRepository(jdbc), new DeckRepository(jdbc, new JdbcTemplate(dataSource)), uploads);
 	}
 

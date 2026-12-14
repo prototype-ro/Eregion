@@ -12,7 +12,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import io.eregion.admin.AdminAccess;
+import io.eregion.common.AdvisoryLock;
 import io.eregion.common.ApiException;
 
 /**
@@ -20,6 +24,10 @@ import io.eregion.common.ApiException;
  * table), and where it goes. Every kind counts toward one budget per player and one for the site, since they fill the
  * same database or bucket; each kind keeps its own limit on how many a player may have. Admins (EREGION_ADMIN_EMAILS)
  * skip the per-player limits, so the site's owner can keep a deck's whole proxy set. The site limit still applies.
+ *
+ * One player's uploads take turns: the checks and the new row happen in one transaction under a lock on that player,
+ * so uploads sent at the same moment cannot all pass a limit that only one of them fits. Different players do not
+ * wait for each other, so the site-wide budget can be passed by as many images as arrive at the same instant.
  */
 @Service
 public class ArtUploads {
@@ -51,16 +59,18 @@ public class ArtUploads {
 	private final JdbcClient jdbc;
 	private final ArtStorage storage;
 	private final AdminAccess admins;
+	private final TransactionTemplate transaction;
 	/** All of one player's images together, so many large files cannot fill the database. Zero: no limit per player. */
 	private final long maxPerUserBytes;
 	/** All images on the site. Uploads pause when it is reached, so a wave of sign-ups cannot fill the disk. */
 	private final long maxSiteBytes;
 
-	public ArtUploads(JdbcClient jdbc, ArtStorage storage, AdminAccess admins, @Value("${eregion.art.per-user-mb:100}") long perUserMb,
-			@Value("${eregion.art.site-mb:20480}") long siteMb) {
+	public ArtUploads(JdbcClient jdbc, ArtStorage storage, AdminAccess admins, PlatformTransactionManager transactions,
+			@Value("${eregion.art.per-user-mb:100}") long perUserMb, @Value("${eregion.art.site-mb:20480}") long siteMb) {
 		this.jdbc = jdbc;
 		this.storage = storage;
 		this.admins = admins;
+		this.transaction = new TransactionTemplate(transactions);
 		this.maxPerUserBytes = perUserMb * 1024 * 1024;
 		this.maxSiteBytes = siteMb * 1024 * 1024;
 	}
@@ -78,27 +88,30 @@ public class ArtUploads {
 		}
 		byte[] data = file.getBytes();
 		String type = ImageSniffer.contentType(data).orElseThrow(() -> ApiException.badRequest("Only PNG, JPEG and WebP images are accepted"));
-		boolean admin = admins.isAdmin(userId);
-		if (!admin && quota.have().getAsInt() >= quota.max()) {
-			throw ApiException.conflict("You can keep up to " + quota.max() + " " + quota.plural() + ". Delete some first");
-		}
 		int[] size = ImageSniffer.dimensions(data, type).orElseThrow(() -> ApiException.badRequest("That image could not be read. Save it again as PNG, JPEG or WebP"));
 		if (size[0] < 1 || size[1] < 1 || size[0] > MAX_SIDE || size[1] > MAX_SIDE || (long) size[0] * size[1] > MAX_PIXELS) {
 			throw ApiException.badRequest("Images can be at most " + MAX_SIDE + " pixels on a side and 25 megapixels. This one is " + size[0] + " x " + size[1]);
 		}
-		if (!admin && maxPerUserBytes > 0 && userBytes(userId) + data.length > maxPerUserBytes) {
-			throw ApiException.conflict("Your images take up the " + maxPerUserBytes / (1024 * 1024) + " MB you can use. Delete some first");
-		}
-		long site = siteBytes();
-		if (site + data.length > maxSiteBytes) {
-			log.warn("Image upload refused: the site holds {} MB of images, the limit is {} MB", site / (1024 * 1024), maxSiteBytes / (1024 * 1024));
-			throw ApiException.unavailable("Art uploads are paused while we make room. Try again in a few days");
-		}
-		if (site + data.length > maxSiteBytes * 8 / 10) {
-			log.warn("Uploaded images are at {} MB of the {} MB the site allows", (site + data.length) / (1024 * 1024), maxSiteBytes / (1024 * 1024));
-		}
+		boolean admin = admins.isAdmin(userId);
 		Upload image = new Upload(data, type, size[0], size[1]);
-		UUID id = insert.insert(image, !storage.usesBucket());
+		UUID id = transaction.execute(status -> {
+			AdvisoryLock.holdForTransaction(jdbc, "art-upload", userId);
+			if (!admin && quota.have().getAsInt() >= quota.max()) {
+				throw ApiException.conflict("You can keep up to " + quota.max() + " " + quota.plural() + ". Delete some first");
+			}
+			if (!admin && maxPerUserBytes > 0 && userBytes(userId) + data.length > maxPerUserBytes) {
+				throw ApiException.conflict("Your images take up the " + maxPerUserBytes / (1024 * 1024) + " MB you can use. Delete some first");
+			}
+			long site = siteBytes();
+			if (site + data.length > maxSiteBytes) {
+				log.warn("Image upload refused: the site holds {} MB of images, the limit is {} MB", site / (1024 * 1024), maxSiteBytes / (1024 * 1024));
+				throw ApiException.unavailable("Art uploads are paused while we make room. Try again in a few days");
+			}
+			if (site + data.length > maxSiteBytes * 8 / 10) {
+				log.warn("Uploaded images are at {} MB of the {} MB the site allows", (site + data.length) / (1024 * 1024), maxSiteBytes / (1024 * 1024));
+			}
+			return insert.insert(image, !storage.usesBucket());
+		});
 		if (storage.usesBucket()) {
 			try {
 				storage.putInBucket(id, data, type);

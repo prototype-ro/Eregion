@@ -22,6 +22,19 @@ public class AdvisoryLock {
 		this.dataSource = dataSource;
 	}
 
+	/** The first key of every lock taken by holdForTransaction ("Ereg"). */
+	static final int TRANSACTION_SPACE = 0x45726567;
+
+	/**
+	 * Waits for, then holds until the current transaction ends, a lock on one thing, such as one player's uploads, so
+	 * that a check and the write it allows cannot interleave with another request doing the same. It must run inside a
+	 * transaction (outside one it is released at once). Two-key locks never meet the one-key locks of runIfFree.
+	 */
+	public static void holdForTransaction(org.springframework.jdbc.core.simple.JdbcClient jdbc, String scope, java.util.UUID id) {
+		jdbc.sql("SELECT pg_advisory_xact_lock(:space, hashtext(:key))").param("space", TRANSACTION_SPACE).param("key", scope + ":" + id)
+				.query((rs, n) -> 1).list();
+	}
+
 	/** Runs the work if nobody else holds this lock, and returns true. Returns false, doing nothing, when another server has it. */
 	public boolean runIfFree(long key, Runnable work) {
 		try (Connection connection = dataSource.getConnection()) {

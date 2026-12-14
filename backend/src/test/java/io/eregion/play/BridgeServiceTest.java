@@ -184,4 +184,48 @@ class BridgeServiceTest extends PostgresTest {
 		// Closed because the host left: no result to record.
 		assertThat(status(() -> inTx(() -> service.finish(open, List.of(0))))).isEqualTo(HttpStatus.CONFLICT);
 	}
+
+	// ---- players who leave a game in progress ----
+
+	@Test
+	void aPlayerWhoLeftMidGameCanStillBeNamedAWinner() {
+		String code = table(true);
+		inTx(() -> service.leave(code, anna));
+
+		Lobby finished = inTx(() -> service.finish(code, List.of(1)));
+
+		assertThat(finished.status()).isEqualTo("closed");
+		assertThat(finished.result().winners()).containsExactly(1);
+	}
+
+	@Test
+	void aPlayerWhoLeftMidGameGetsNoTicketAndIsNotInTheGameAnyMore() {
+		String code = table(true);
+		inTx(() -> service.leave(code, anna));
+
+		assertThat(status(() -> inTx(() -> service.ticket(code, anna)))).isEqualTo(HttpStatus.FORBIDDEN);
+		BridgeLobby game = inTx(() -> service.bridgeLobby(code));
+		assertThat(game.lobby().seats()).extracting(LobbySeat::userId).containsExactly(host);
+		assertThat(game.decks()).extracting(DeckExport::seat).containsExactly(0);
+	}
+
+	@Test
+	void theHostLeavingMidGameLeavesTheGameToTheOthers() {
+		String code = table(true);
+
+		Lobby after = inTx(() -> service.leave(code, host));
+
+		assertThat(after.status()).isEqualTo("started");
+		assertThat(status(() -> inTx(() -> service.ticket(code, host)))).isEqualTo(HttpStatus.FORBIDDEN);
+		assertThat(inTx(() -> service.ticket(code, anna)).ticket()).isNotBlank();
+		assertThat(inTx(() -> service.finish(code, List.of(0))).result().winners()).containsExactly(0);
+	}
+
+	@Test
+	void aSeatThatWasNeverInTheGameIsStillRefused() {
+		String code = table(true);
+		inTx(() -> service.leave(code, anna));
+
+		assertThat(status(() -> inTx(() -> service.finish(code, List.of(2))))).isEqualTo(HttpStatus.BAD_REQUEST);
+	}
 }

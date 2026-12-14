@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -106,12 +107,16 @@ public class LobbyRepository {
 				""").param("id", lobbyId).update();
 	}
 
-	/** Starts the game: every seat's deck is fixed at its latest version, so later edits do not reach this game. */
-	public void start(UUID lobbyId, String engine, String room) {
+	/**
+	 * Starts the game: each seat's deck is fixed at the version given for it (the one the start checked), so later edits
+	 * do not reach this game, and the seats the game starts with are kept for its end.
+	 */
+	public void start(UUID lobbyId, String engine, String room, Map<Integer, UUID> versionBySeat) {
+		versionBySeat.forEach((seat, version) -> jdbc.sql("UPDATE play_seats SET deck_version_id = :version WHERE lobby_id = :id AND seat = :seat")
+				.param("id", lobbyId).param("seat", seat).param("version", version).update());
 		jdbc.sql("""
-				UPDATE play_seats s
-				   SET deck_version_id = (SELECT v.id FROM deck_versions v WHERE v.deck_id = s.deck_id ORDER BY v.version_number DESC LIMIT 1)
-				 WHERE s.lobby_id = :id
+				INSERT INTO play_game_seats (lobby_id, seat, user_id)
+				SELECT lobby_id, seat, user_id FROM play_seats WHERE lobby_id = :id
 				""").param("id", lobbyId).update();
 		jdbc.sql("""
 				UPDATE play_lobbies SET status = 'started', started_at = now(), game_engine = :engine, game_room = :room,
@@ -136,6 +141,16 @@ public class LobbyRepository {
 				UPDATE play_lobbies SET status = 'closed', closed_at = now(), version = version + 1, updated_at = now()
 				 WHERE status IN ('open', 'started') AND updated_at < :cutoff
 				""").param("cutoff", Timestamp.from(cutoff)).update();
+	}
+
+	/** The seat numbers the game started with, including players who have left since. */
+	public List<Integer> gameSeats(UUID lobbyId) {
+		return jdbc.sql("SELECT seat FROM play_game_seats WHERE lobby_id = :lobby ORDER BY seat").param("lobby", lobbyId).query(Integer.class).list();
+	}
+
+	/** Until the transaction ends, one player's requests that could add a table to their count wait for each other. */
+	public void lockPlayer(UUID userId) {
+		io.eregion.common.AdvisoryLock.holdForTransaction(jdbc, "play-tables", userId);
 	}
 
 	// ---- seats ----
@@ -201,7 +216,7 @@ public class LobbyRepository {
 				""")
 				.param("deck", deckId)
 				.param("owner", ownerId)
-				.query((rs, n) -> new LobbyRules.DeckFacts(rs.getBoolean("trashed"), rs.getObject("version_id") != null,
+				.query((rs, n) -> new LobbyRules.DeckFacts(rs.getBoolean("trashed"), rs.getObject("version_id", UUID.class),
 						rs.getInt("commanders"), rs.getInt("cards")))
 				.optional();
 	}

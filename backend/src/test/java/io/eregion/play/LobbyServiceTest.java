@@ -384,4 +384,43 @@ class LobbyServiceTest extends PostgresTest {
 		assertThat(inTx(() -> service.get(fresh, host)).status()).isEqualTo("open");
 		assertThat(inTx(() -> service.get(closedAlready, host)).version()).as("a closed lobby is left alone").isEqualTo(closedVersion);
 	}
+
+	@Test
+	void theGamePinsTheVersionThatWasCheckedEvenIfTheDeckIsSavedMeanwhile() {
+		UUID annas = commanderDeck(anna);
+		java.util.concurrent.atomic.AtomicReference<UUID> sneakInto = new java.util.concurrent.atomic.AtomicReference<>();
+		java.util.concurrent.atomic.AtomicReference<UUID> checked = new java.util.concurrent.atomic.AtomicReference<>();
+		// Another tab saves Anna's deck, without its commander, right after the start checked it.
+		LobbyRepository racing = new LobbyRepository(jdbc) {
+			@Override
+			public java.util.Optional<LobbyRules.DeckFacts> deckFacts(UUID deckId, UUID ownerId) {
+				var facts = super.deckFacts(deckId, ownerId);
+				if (deckId != null && deckId.equals(sneakInto.get())) {
+					sneakInto.set(null);
+					checked.set(latestVersion(deckId));
+					decks.saveVersion(deckId, ownerId, new SaveVersionRequest(null, List.of(entry(sol, 1, "main", null, null, 1)), 1, null));
+				}
+				return facts;
+			}
+		};
+		LobbyService racingService = new LobbyService(racing, new LookRepository(jdbc), PlayTickets.off());
+		String code = open(host, "commander", 4).code();
+		join(code, anna);
+		seat(code, host, commanderDeck(host), true);
+		seat(code, anna, annas, true);
+
+		sneakInto.set(annas);
+		inTx(() -> racingService.start(code, host, new StartRequest("xmage", "room-1")));
+
+		assertThat(checked.get()).as("the save between the check and the pin happened").isNotNull();
+		assertThat(latestVersion(annas)).isNotEqualTo(checked.get());
+		UUID pinned = jdbc.sql("SELECT s.deck_version_id FROM play_seats s JOIN play_lobbies l ON l.id = s.lobby_id WHERE l.code = :code AND s.user_id = :u")
+				.param("code", code).param("u", anna).query(UUID.class).single();
+		assertThat(pinned).isEqualTo(checked.get());
+		assertThat(inTx(() -> service.decks(code, anna)).get(1).cards()).extracting(ExportCard::board).contains("commander");
+	}
+
+	static UUID latestVersion(UUID deckId) {
+		return jdbc.sql("SELECT id FROM deck_versions WHERE deck_id = :d ORDER BY version_number DESC LIMIT 1").param("d", deckId).query(UUID.class).single();
+	}
 }

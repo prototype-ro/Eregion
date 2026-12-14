@@ -72,7 +72,8 @@ class CustomPrintingControllerTest extends PostgresTest {
 	/** The shared upload rules with images kept in the database. */
 	static ArtUploads uploads(String adminEmails, long perUserMb) {
 		return new ArtUploads(jdbc, new ArtStorage(jdbc, new io.eregion.common.AdvisoryLock(dataSource), (ArtStore) null),
-				new io.eregion.admin.AdminAccess(new io.eregion.auth.UserRepository(jdbc), adminEmails), perUserMb, 20480);
+				new io.eregion.admin.AdminAccess(new io.eregion.auth.UserRepository(jdbc), adminEmails),
+				new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource), perUserMb, 20480);
 	}
 
 	@Test

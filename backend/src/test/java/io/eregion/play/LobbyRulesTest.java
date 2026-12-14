@@ -29,6 +29,7 @@ class LobbyRulesTest {
 	private static final UUID STRANGER = UUID.randomUUID();
 	private static final UUID DECK = UUID.randomUUID();
 	private static final UUID OTHER_DECK = UUID.randomUUID();
+	private static final UUID VERSION = UUID.randomUUID();
 
 	private static Seat seat(int number, UUID user, String name, UUID deck, boolean ready) {
 		return new Seat(number, user, name, deck, ready);
@@ -111,7 +112,8 @@ class LobbyRulesTest {
 	@Test
 	void theHostLeavingClosesTheLobbyAnyoneElseFreesTheirSeat() {
 		assertThat(LobbyRules.leave("open", HOST, table(false), HOST)).isEqualTo(Leave.CLOSE);
-		assertThat(LobbyRules.leave("started", HOST, table(true), HOST)).isEqualTo(Leave.CLOSE);
+		// Once the game runs the others play on: the host only loses their seat.
+		assertThat(LobbyRules.leave("started", HOST, table(true), HOST)).isEqualTo(Leave.FREE_SEAT);
 		assertThat(LobbyRules.leave("open", HOST, table(false), ANNA)).isEqualTo(Leave.FREE_SEAT);
 		assertThat(LobbyRules.leave("open", HOST, table(false), STRANGER)).isEqualTo(Leave.NOTHING);
 		assertThat(LobbyRules.leave("closed", HOST, table(false), HOST)).isEqualTo(Leave.NOTHING);
@@ -171,15 +173,15 @@ class LobbyRulesTest {
 
 	@Test
 	void aDeckMustBeSavedHaveCardsAndForCommanderACommander() {
-		DeckFacts good = new DeckFacts(false, true, 1, 100);
+		DeckFacts good = new DeckFacts(false, VERSION, 1, 100);
 		assertThat(LobbyRules.deckProblem("commander", Optional.of(good))).isEmpty();
 		assertThat(LobbyRules.deckProblem("commander", Optional.empty())).contains("is gone");
-		assertThat(LobbyRules.deckProblem("commander", Optional.of(new DeckFacts(true, true, 1, 100)))).contains("is in the trash");
-		assertThat(LobbyRules.deckProblem("commander", Optional.of(new DeckFacts(false, false, 0, 0)))).contains("has no saved version yet");
-		assertThat(LobbyRules.deckProblem("freeform", Optional.of(new DeckFacts(false, true, 0, 0)))).contains("has no cards in its main deck");
-		assertThat(LobbyRules.deckProblem("commander", Optional.of(new DeckFacts(false, true, 0, 60)))).get().asString().contains("no commander");
-		assertThat(LobbyRules.deckProblem("freeform", Optional.of(new DeckFacts(false, true, 0, 60)))).isEmpty();
-		assertThatThrownBy(() -> LobbyRules.checkDeck("commander", new DeckFacts(false, true, 0, 60)))
+		assertThat(LobbyRules.deckProblem("commander", Optional.of(new DeckFacts(true, VERSION, 1, 100)))).contains("is in the trash");
+		assertThat(LobbyRules.deckProblem("commander", Optional.of(new DeckFacts(false, null, 0, 0)))).contains("has no saved version yet");
+		assertThat(LobbyRules.deckProblem("freeform", Optional.of(new DeckFacts(false, VERSION, 0, 0)))).contains("has no cards in its main deck");
+		assertThat(LobbyRules.deckProblem("commander", Optional.of(new DeckFacts(false, VERSION, 0, 60)))).get().asString().contains("no commander");
+		assertThat(LobbyRules.deckProblem("freeform", Optional.of(new DeckFacts(false, VERSION, 0, 60)))).isEmpty();
+		assertThatThrownBy(() -> LobbyRules.checkDeck("commander", new DeckFacts(false, VERSION, 0, 60)))
 				.isInstanceOf(ApiException.class).hasMessageStartingWith("This deck has no commander");
 	}
 
@@ -246,19 +248,26 @@ class LobbyRulesTest {
 
 	@Test
 	void theWinnersAreSeatsAtTheTableEachOnceAndNoneIsADraw() {
-		assertThat(LobbyRules.finish(LobbyRules.STARTED, null, table(true), List.of(1))).isEqualTo(LobbyRules.Finish.RECORD);
-		assertThat(LobbyRules.finish(LobbyRules.STARTED, null, table(true), List.of(1, 0))).isEqualTo(LobbyRules.Finish.RECORD);
-		assertThat(LobbyRules.finish(LobbyRules.STARTED, null, table(true), List.of())).isEqualTo(LobbyRules.Finish.RECORD);
-		assertThat(status(() -> LobbyRules.finish(LobbyRules.STARTED, null, table(true), List.of(1, 1)))).isEqualTo(HttpStatus.BAD_REQUEST);
-		assertThat(status(() -> LobbyRules.finish(LobbyRules.STARTED, null, table(true), List.of(5)))).isEqualTo(HttpStatus.BAD_REQUEST);
-		assertThat(status(() -> LobbyRules.finish(LobbyRules.STARTED, null, table(true), null))).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(LobbyRules.finish(LobbyRules.STARTED, null, List.of(0, 1), List.of(1))).isEqualTo(LobbyRules.Finish.RECORD);
+		assertThat(LobbyRules.finish(LobbyRules.STARTED, null, List.of(0, 1), List.of(1, 0))).isEqualTo(LobbyRules.Finish.RECORD);
+		assertThat(LobbyRules.finish(LobbyRules.STARTED, null, List.of(0, 1), List.of())).isEqualTo(LobbyRules.Finish.RECORD);
+		assertThat(status(() -> LobbyRules.finish(LobbyRules.STARTED, null, List.of(0, 1), List.of(1, 1)))).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(status(() -> LobbyRules.finish(LobbyRules.STARTED, null, List.of(0, 1), List.of(5)))).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(status(() -> LobbyRules.finish(LobbyRules.STARTED, null, List.of(0, 1), null))).isEqualTo(HttpStatus.BAD_REQUEST);
 	}
 
 	@Test
 	void onlyAGameInProgressCanEnd() {
-		assertThat(status(() -> LobbyRules.finish(LobbyRules.OPEN, null, table(true), List.of(0)))).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(status(() -> LobbyRules.finish(LobbyRules.OPEN, null, List.of(0, 1), List.of(0)))).isEqualTo(HttpStatus.CONFLICT);
 		// Closed without a result: the host left or it sat idle.
-		assertThat(status(() -> LobbyRules.finish(LobbyRules.CLOSED, null, table(true), List.of(0)))).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(status(() -> LobbyRules.finish(LobbyRules.CLOSED, null, List.of(0, 1), List.of(0)))).isEqualTo(HttpStatus.CONFLICT);
+	}
+
+	@Test
+	void theWinnersAreCheckedAgainstTheSeatsTheGameStartedWith() {
+		// Seat 1 left after the start: still a seat of this game. Seat 2 never was.
+		assertThat(LobbyRules.finish(LobbyRules.STARTED, null, List.of(0, 1), List.of(1))).isEqualTo(LobbyRules.Finish.RECORD);
+		assertThatThrownBy(() -> LobbyRules.finish(LobbyRules.STARTED, null, List.of(0, 1), List.of(2))).hasMessage("Seat 2 was not in this game");
 	}
 
 	@Test

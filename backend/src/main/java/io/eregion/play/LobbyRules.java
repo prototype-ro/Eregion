@@ -37,7 +37,11 @@ final class LobbyRules {
 	}
 
 	/** What the rules need to know about a deck a player brings: its latest version's commanders and cards. */
-	record DeckFacts(boolean trashed, boolean saved, int commanders, int cards) {
+	/** versionId is the deck's latest version, the one these facts describe; null when it has none. */
+	record DeckFacts(boolean trashed, UUID versionId, int commanders, int cards) {
+		boolean saved() {
+			return versionId != null;
+		}
 	}
 
 	/** What leaving does. */
@@ -203,7 +207,9 @@ final class LobbyRules {
 		if (CLOSED.equals(status)) {
 			return Leave.NOTHING;
 		}
-		if (hostId.equals(userId)) {
+		// Before the start the host leaving ends the table. Once the game runs, the others play on, so the host only
+		// loses their seat, like anyone else.
+		if (hostId.equals(userId) && OPEN.equals(status)) {
 			return Leave.CLOSE;
 		}
 		return seated(seats, userId).isPresent() ? Leave.FREE_SEAT : Leave.NOTHING;
@@ -242,10 +248,11 @@ final class LobbyRules {
 	}
 
 	/**
-	 * The bridge reports the end of a game in progress. Winners are seat numbers at this table, each once; none is a
-	 * draw. The same report again is harmless, so the bridge can retry; a different one after the first is refused.
+	 * The bridge reports the end of a game in progress. Winners are seat numbers the game started with (a player who has
+	 * left since may still have won), each once; none is a draw. The same report again is harmless, so the bridge can
+	 * retry; a different one after the first is refused.
 	 */
-	static Finish finish(String status, List<Integer> recorded, List<Seat> seats, List<Integer> winners) {
+	static Finish finish(String status, List<Integer> recorded, Collection<Integer> gameSeats, List<Integer> winners) {
 		if (winners == null) {
 			throw ApiException.badRequest("winners is required: the seat numbers that won, or none for a draw");
 		}
@@ -260,10 +267,10 @@ final class LobbyRules {
 		if (sorted.stream().distinct().count() != sorted.size()) {
 			throw ApiException.badRequest("A seat appears twice among the winners");
 		}
-		Set<Integer> taken = seats.stream().map(Seat::seat).collect(Collectors.toSet());
+		Set<Integer> played = Set.copyOf(gameSeats);
 		for (Integer winner : sorted) {
-			if (!taken.contains(winner)) {
-				throw ApiException.badRequest("Seat " + winner + " is not at this table");
+			if (!played.contains(winner)) {
+				throw ApiException.badRequest("Seat " + winner + " was not in this game");
 			}
 		}
 		return Finish.RECORD;

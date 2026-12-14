@@ -147,4 +147,16 @@ class TablemateArtTest extends PostgresTest {
 		inTx(() -> lobbies.leave(code, mate));
 		assertThat(sees(mate, crown)).isFalse();
 	}
+
+	@Test
+	void aPlayerWhoLeftAGameInProgressNoLongerSees() {
+		UUID crown = LobbyServiceTest.art(owner, commander, "Crown");
+		String code = table(deck(owner, crown, null, null));
+		inTx(() -> lobbies.start(code, owner, new StartRequest("xmage", "room-1")));
+		assertThat(sees(mate, crown)).isTrue();
+
+		inTx(() -> lobbies.leave(code, mate));
+
+		assertThat(sees(mate, crown)).isFalse();
+	}
 }

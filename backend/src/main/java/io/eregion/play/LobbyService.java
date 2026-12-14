@@ -64,6 +64,7 @@ public class LobbyService {
 	public Lobby create(UUID userId, CreateLobbyRequest request) {
 		String format = LobbyRules.format(request.format());
 		int maxSeats = LobbyRules.maxSeats(request.maxSeats());
+		lobbies.lockPlayer(userId);
 		LobbyRules.checkActive(lobbies.activeCount(userId));
 		String name = LobbyRules.name(request.name(), lobbies.displayName(userId).orElse(null));
 		for (int attempt = 0; attempt < CODE_TRIES; attempt++) {
@@ -95,6 +96,7 @@ public class LobbyService {
 		List<LobbyRules.Seat> seats = rules(lobbies.seats(lobby.id()));
 		OptionalInt seat = LobbyRules.join(lobby.status(), lobby.maxSeats(), seats, userId, lobbies.kicked(lobby.id(), userId));
 		if (seat.isPresent()) {
+			lobbies.lockPlayer(userId);
 			LobbyRules.checkActive(lobbies.activeCount(userId));
 			lobbies.insertSeat(lobby.id(), seat.getAsInt(), userId);
 			lobbies.touch(lobby.id());
@@ -102,7 +104,7 @@ public class LobbyService {
 		return reread(code, userId);
 	}
 
-	/** The host leaving closes the lobby for everyone; anyone else frees their seat. */
+	/** Before the start the host leaving closes the lobby for everyone; anyone else, and the host once the game runs, frees their seat. */
 	@Transactional
 	public Lobby leave(String code, UUID userId) {
 		LobbyRow lobby = found(code, true);
@@ -153,18 +155,22 @@ public class LobbyService {
 		return reread(code, userId);
 	}
 
-	/** The host starts the game the engine has set up. Each seat's deck is fixed at its latest version from here on. */
+	/** The host starts the game the engine has set up. Each seat's deck is fixed at the version checked here. */
 	@Transactional
 	public Lobby start(String code, UUID userId, StartRequest request) {
 		LobbyRow lobby = found(code, true);
 		List<SeatRow> seats = lobbies.seats(lobby.id());
 		LobbyRules.checkStart(lobby.status(), lobby.hostId(), userId, rules(seats));
+		Map<Integer, UUID> versionBySeat = new LinkedHashMap<>();
 		for (SeatRow seat : seats) {
-			LobbyRules.deckProblem(lobby.format(), lobbies.deckFacts(seat.deckId(), seat.userId())).ifPresent(problem -> {
+			Optional<LobbyRules.DeckFacts> facts = lobbies.deckFacts(seat.deckId(), seat.userId());
+			LobbyRules.deckProblem(lobby.format(), facts).ifPresent(problem -> {
 				throw ApiException.conflict(seat.displayName() + "'s deck " + problem);
 			});
+			// The version these facts describe, so a save between this check and the pin cannot reach the game unchecked.
+			versionBySeat.put(seat.seat(), facts.orElseThrow().versionId());
 		}
-		lobbies.start(lobby.id(), request.engine().trim(), request.room().trim());
+		lobbies.start(lobby.id(), request.engine().trim(), request.room().trim(), versionBySeat);
 		return reread(code, userId);
 	}
 
@@ -200,7 +206,7 @@ public class LobbyService {
 	@Transactional
 	public Lobby finish(String code, List<Integer> winners) {
 		LobbyRow lobby = found(code, true);
-		if (LobbyRules.finish(lobby.status(), lobby.winners(), rules(lobbies.seats(lobby.id())), winners) == LobbyRules.Finish.RECORD) {
+		if (LobbyRules.finish(lobby.status(), lobby.winners(), lobbies.gameSeats(lobby.id()), winners) == LobbyRules.Finish.RECORD) {
 			lobbies.finish(lobby.id(), winners);
 		}
 		return view(lobbies.find(code).orElseThrow(), null);
