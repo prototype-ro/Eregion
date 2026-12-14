@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>io.eregion</groupId>
+  <artifactId>play-bridge</artifactId>
+  <version>0.1.0</version>
+  <name>Eregion Play bridge</name>
+  <description>WebSocket bridge between Eregion's table and an unmodified XMage server</description>
+
+  <properties>
+    <maven.compiler.release>25</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- Folder with the XMage server jars (MIT, see XMAGE-LICENSE.txt). Override with -Dxmage.lib=... or XMAGE_LIB. -->
+    <xmage.lib>${user.home}/Developer/xmage-engine/dist/xmage/mage-server/lib</xmage.lib>
+    <xmage.version>1.4.63</xmage.version>
+    <javalin.version>6.7.0</javalin.version>
+    <junit.version>5.14.5</junit.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.javalin</groupId>
+      <artifactId>javalin</artifactId>
+      <version>${javalin.version}</version>
+    </dependency>
+
+    <!-- XMage: never copied into this repo or the bridge jar; taken from the server's lib folder. -->
+    <dependency>
+      <groupId>org.mage</groupId>
+      <artifactId>mage</artifactId>
+      <version>${xmage.version}</version>
+      <scope>system</scope>
+      <systemPath>${xmage.lib}/mage-${xmage.version}.jar</systemPath>
+    </dependency>
+    <dependency>
+      <groupId>org.mage</groupId>
+      <artifactId>mage-common</artifactId>
+      <version>${xmage.version}</version>
+      <scope>system</scope>
+      <systemPath>${xmage.lib}/mage-common-${xmage.version}.jar</systemPath>
+    </dependency>
+    <dependency>
+      <groupId>org.mage</groupId>
+      <artifactId>mage-sets</artifactId>
+      <version>${xmage.version}</version>
+      <scope>system</scope>
+      <systemPath>${xmage.lib}/mage-sets-${xmage.version}.jar</systemPath>
+    </dependency>
+    <dependency>
+      <groupId>com.google.code.gson</groupId>
+      <artifactId>gson</artifactId>
+      <version>2.13.2</version>
+      <scope>system</scope>
+      <systemPath>${xmage.lib}/gson-2.13.2.jar</systemPath>
+    </dependency>
+    <dependency>
+      <groupId>ch.qos.reload4j</groupId>
+      <artifactId>reload4j</artifactId>
+      <version>1.2.22</version>
+      <scope>system</scope>
+      <systemPath>${xmage.lib}/reload4j-1.2.22.jar</systemPath>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${junit.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <finalName>play-bridge</finalName>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.14.0</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.3</version>
+        <configuration>
+          <argLine>--add-opens java.base/java.io=ALL-UNNAMED -Djava.awt.headless=true</argLine>
+          <additionalClasspathElements>
+            <additionalClasspathElement>${xmage.lib}/guava-33.4.8-jre.jar</additionalClasspathElement>
+            <additionalClasspathElement>${xmage.lib}/unbescape-1.1.6.RELEASE.jar</additionalClasspathElement>
+            <additionalClasspathElement>${xmage.lib}/commons-lang3-3.18.0.jar</additionalClasspathElement>
+            <additionalClasspathElement>${xmage.lib}/ormlite-core-5.7.jar</additionalClasspathElement>
+            <additionalClasspathElement>${xmage.lib}/ormlite-jdbc-5.7.jar</additionalClasspathElement>
+            <additionalClasspathElement>${xmage.lib}/h2-1.4.197.jar</additionalClasspathElement>
+            <additionalClasspathElement>${xmage.lib}/protobuf-java-3.25.8.jar</additionalClasspathElement>
+            <additionalClasspathElement>${xmage.lib}/jsoup-1.21.2.jar</additionalClasspathElement>
+          </additionalClasspathElements>
+        </configuration>
+      </plugin>
+      <!-- Javalin and its few dependencies go to target/lib; the start scripts put them and the XMage lib folder on the classpath. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.8.1</version>
+        <executions>
+          <execution>
+            <id>copy-libs</id>
+            <phase>package</phase>
+            <goals><goal>copy-dependencies</goal></goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/lib</outputDirectory>
+              <includeScope>runtime</includeScope>
+              <excludeScope>system</excludeScope>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
