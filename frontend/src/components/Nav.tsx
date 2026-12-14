@@ -11,11 +11,11 @@ export function Wordmark({ className = "" }: { className?: string }) {
   );
 }
 
-export function Nav({ active }: { active?: "decks" | "explore" | "collection" }) {
+export function Nav({ active }: { active?: "decks" | "explore" | "collection" | "play" }) {
   return (
     <>
     {/*
-      Phones: wordmark and account on one row, the three sections on a second row that runs
+      Phones: wordmark and account on one row, the four sections on a second row that runs
       the full width. From sm up everything sits on one line.
     */}
     <header className="flex min-h-[72px] flex-wrap items-center justify-between gap-x-6 border-b border-line pt-3 sm:pt-0">
@@ -41,6 +41,13 @@ export function Nav({ active }: { active?: "decks" | "explore" | "collection" })
           className={`inline-flex min-h-9 [@media(pointer:coarse)]:min-h-11 min-w-11 items-center border-b-2 ${active === "collection" ? "border-accent-text" : "border-transparent text-muted"}`}
         >
           Collection
+        </Link>
+        <Link
+          href="/play"
+          aria-current={active === "play" ? "page" : undefined}
+          className={`inline-flex min-h-9 [@media(pointer:coarse)]:min-h-11 min-w-11 items-center border-b-2 ${active === "play" ? "border-accent-text" : "border-transparent text-muted"}`}
+        >
+          Play
         </Link>
       </nav>
       <div className="flex items-center gap-1.5 sm:gap-2.5">

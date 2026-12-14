@@ -1,0 +1,63 @@
+/*
+ * What the table knows about the game: the last snapshot, the open prompt, the log. A plain reducer over protocol
+ * messages, so it can be tested without a browser.
+ */
+
+import { PROTOCOL_VERSION, type LinkStatus, type Prompt, type SeatId, type ServerMessage, type TableState } from "./protocol.ts";
+
+export interface LogLine {
+  seq: number;
+  text: string;
+  seat?: SeatId;
+}
+
+export interface Session {
+  /** False until the adapter said hello. */
+  ready: boolean;
+  /** The local seat, or null for a spectator. */
+  you: SeatId | null;
+  state: TableState | null;
+  prompt: Prompt | null;
+  log: LogLine[];
+  /** The last thing the engine refused, until the next answer. */
+  error: string | null;
+  /** The id of the prompt that error is about, when the engine said. */
+  errorPrompt: string | null;
+  winners: SeatId[] | null;
+  link: LinkStatus;
+  /** A protocol version this table does not speak. */
+  mismatch: boolean;
+}
+
+export type SessionAction = { type: "message"; message: ServerMessage } | { type: "answered" } | { type: "link"; status: LinkStatus } | { type: "failed"; message: string };
+
+export const LOG_LIMIT = 400;
+
+export const initialSession: Session = { ready: false, you: null, state: null, prompt: null, log: [], error: null, errorPrompt: null, winners: null, link: "connecting", mismatch: false };
+
+export function sessionReducer(session: Session, action: SessionAction): Session {
+  if (action.type === "answered") return { ...session, prompt: null, error: null, errorPrompt: null };
+  if (action.type === "link") return { ...session, link: action.status };
+  if (action.type === "failed") return { ...session, link: "closed", error: action.message };
+  const message = action.message;
+  switch (message.t) {
+    case "hello":
+      // A hello also arrives after a reconnect: the state and prompt that follow replace what is here.
+      return { ...session, ready: true, you: message.you, mismatch: message.protocol !== PROTOCOL_VERSION, link: "open" };
+    case "state":
+      return { ...session, state: message.state };
+    case "prompt":
+      return { ...session, prompt: message.prompt };
+    case "log": {
+      if (session.log.some((line) => line.seq === message.seq)) return session;
+      const line: LogLine = message.seat ? { seq: message.seq, text: message.text, seat: message.seat } : { seq: message.seq, text: message.text };
+      return { ...session, log: [...session.log, line].slice(-LOG_LIMIT) };
+    }
+    case "error":
+      return { ...session, error: message.message, errorPrompt: message.prompt ?? null };
+    case "over":
+      return { ...session, winners: message.winners, prompt: null };
+    default:
+      return session;
+  }
+}
