@@ -28,7 +28,8 @@ final class SessionTokenResolver implements BearerTokenResolver {
 	@Override
 	public String resolve(HttpServletRequest request) {
 		String path = request.getRequestURI();
-		if (path.startsWith("/api/auth/")) {
+		// The play bridge's paths are the bridge's, never a player's: a login token there is not looked at.
+		if (path.startsWith("/api/auth/") || BridgeOnlyFilter.isBridgePath(path)) {
 			return null;
 		}
 		String fromHeader = header.resolve(request);

@@ -57,7 +57,8 @@ public class SystemWatch {
 				job("Card roles (Scryfall Tagger)", "SELECT max(synced_at) FROM card_functional_tags WHERE source = 'scryfall'", 72),
 				job("Game Changers and extra turns", "SELECT max(synced_at) FROM bracket_flag_names", 72));
 		long database = jdbc.sql("SELECT pg_database_size(current_database())").query(Long.class).single();
-		long art = jdbc.sql("SELECT COALESCE(SUM(size_bytes), 0) FROM custom_printings").query(Long.class).single();
+		// Card art and play table sleeves and playmats share the budget.
+		long art = io.eregion.custom.ArtUploads.siteBytes(jdbc);
 		int users = jdbc.sql("SELECT COUNT(*) FROM users").query(Integer.class).single();
 		int publicDecks = jdbc.sql("SELECT COUNT(*) FROM decks WHERE visibility = 'public' AND deleted_at IS NULL").query(Integer.class).single();
 		int openReports = jdbc.sql("SELECT COUNT(*) FROM deck_reports WHERE resolved_at IS NULL").query(Integer.class).single();

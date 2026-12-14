@@ -52,15 +52,6 @@ public class CustomPrintingRepository {
 		return jdbc.sql("SELECT COUNT(*) FROM custom_printings WHERE user_id = :user").param("user", userId).query(Integer.class).single();
 	}
 
-	public long totalBytes(UUID userId) {
-		return jdbc.sql("SELECT COALESCE(SUM(size_bytes), 0) FROM custom_printings WHERE user_id = :user").param("user", userId).query(Long.class).single();
-	}
-
-	/** Every player's art together, for the site-wide budget. */
-	public long siteBytes() {
-		return jdbc.sql("SELECT COALESCE(SUM(size_bytes), 0) FROM custom_printings").query(Long.class).single();
-	}
-
 	/** All of a player's custom art, or only the art for one card. */
 	public List<CustomPrinting> list(UUID userId, UUID cardId) {
 		return jdbc.sql(LIST + " WHERE cp.user_id = :user AND (CAST(:card AS uuid) IS NULL OR cp.card_id = CAST(:card AS uuid)) ORDER BY cp.created_at")
@@ -83,8 +74,10 @@ public class CustomPrintingRepository {
 	}
 
 	/**
-	 * The image, when the viewer owns it or it is part of a public deck's published version. Anything else
-	 * looks like a missing image.
+	 * The image, when the viewer owns it, it is part of a public deck's published version, or the viewer sits at a play
+	 * table (open or playing, not closed) with its owner, who brought a deck that shows it on the commander or main
+	 * board: the version fixed when the game started, or the deck's latest before that. Anything else looks like a
+	 * missing image.
 	 */
 	public Optional<Image> imageFor(UUID id, UUID viewerId) {
 		return jdbc.sql("""
@@ -92,7 +85,15 @@ public class CustomPrintingRepository {
 				 WHERE cp.id = :id
 				   AND (cp.user_id = :viewer OR EXISTS (
 				        SELECT 1 FROM decks d JOIN deck_version_cards dc ON dc.version_id = d.published_version_id AND d.deleted_at IS NULL
-				         WHERE d.visibility = 'public' AND dc.custom_printing_id = cp.id))
+				         WHERE d.visibility = 'public' AND dc.custom_printing_id = cp.id)
+				     OR EXISTS (
+				        SELECT 1 FROM play_seats viewer_seat
+				          JOIN play_lobbies l ON l.id = viewer_seat.lobby_id AND l.status IN ('open', 'started')
+				          JOIN play_seats owner_seat ON owner_seat.lobby_id = l.id AND owner_seat.user_id = cp.user_id
+				          JOIN deck_version_cards dc ON dc.custom_printing_id = cp.id AND dc.board IN ('commander', 'main')
+				               AND dc.version_id = COALESCE(owner_seat.deck_version_id,
+				                   (SELECT v.id FROM deck_versions v WHERE v.deck_id = owner_seat.deck_id ORDER BY v.version_number DESC LIMIT 1))
+				         WHERE viewer_seat.user_id = :viewer))
 				""")
 				.param("id", id)
 				.param("viewer", viewerId)

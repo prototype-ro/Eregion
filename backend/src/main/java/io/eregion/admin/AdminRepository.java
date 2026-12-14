@@ -67,7 +67,8 @@ public class AdminRepository {
 				SELECT u.id, u.email, u.display_name, u.email_verified, u.created_at, u.disabled_at,
 				       (SELECT COUNT(*) FROM decks d WHERE d.owner_id = u.id AND d.deleted_at IS NULL) AS decks,
 				       (SELECT COUNT(*) FROM decks d WHERE d.owner_id = u.id AND d.deleted_at IS NULL AND d.visibility = 'public') AS public_decks,
-				       (SELECT COALESCE(SUM(size_bytes), 0) FROM custom_printings c WHERE c.user_id = u.id) AS art_bytes
+				       (SELECT COALESCE(SUM(size_bytes), 0) FROM custom_printings c WHERE c.user_id = u.id)
+				       + (SELECT COALESCE(SUM(size_bytes), 0) FROM play_looks l WHERE l.user_id = u.id) AS art_bytes
 				  FROM users u WHERE lower(u.email) = lower(:email)
 				""").param("email", email)
 				.query((rs, n) -> new UserSummary(rs.getObject("id", UUID.class), rs.getString("email"), rs.getString("display_name"),
