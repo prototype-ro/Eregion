@@ -1,0 +1,232 @@
+/*
+ * The game table is always the dark Eregion: black ground and the one accent, whatever theme the rest of the site is
+ * in. The tokens are the dark values from globals.css, set again on the table's own root so nothing inside it follows
+ * a light theme.
+ */
+.play-table {
+  --bg: #0a0a0a;
+  --surface: #141414;
+  --surface-2: #1c1c1c;
+  --text: #f2f2f0;
+  --muted: #a3a3a0;
+  --line: rgba(242, 242, 240, 0.14);
+  --accent: #0b4e66;
+  --accent-text: #5db1cf;
+  --on-accent: #f2f2f0;
+  --danger: #e5787a;
+  --danger-line: rgba(229, 120, 122, 0.45);
+  --key-hi: rgba(255, 255, 255, 0.07);
+  --key-shadow: rgba(0, 0, 0, 0.5);
+  --glass-hi: rgba(255, 255, 255, 0.38);
+  --glass-shadow: rgba(0, 0, 0, 0.22);
+  color-scheme: dark;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  color: var(--text);
+  background: radial-gradient(ellipse 90% 70% at 50% 40%, #0d1418, var(--bg) 75%);
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The player rail: one row for each player. The row of the table being looked at is outlined; the row of the player
+   whose turn it is carries the accent, the same light that runs round their mat. */
+.play-rail-row {
+  position: relative;
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  padding: 8px 12px 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    background 0.2s,
+    box-shadow 0.3s;
+}
+.play-rail-row[data-tight="true"] {
+  min-height: 46px;
+  padding-block: 5px;
+}
+.play-rail-row:hover {
+  border-color: color-mix(in srgb, var(--text) 34%, transparent);
+}
+.play-rail-row[data-active="true"],
+.play-rail-chip[data-active="true"] {
+  border-color: color-mix(in srgb, var(--accent-text) 80%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 62%, var(--surface)), color-mix(in srgb, var(--surface) 90%, transparent) 78%);
+  box-shadow: 0 0 26px -8px color-mix(in srgb, var(--accent-text) 70%, transparent);
+}
+.play-rail-row[data-viewed="true"],
+.play-rail-chip[data-viewed="true"] {
+  border-color: var(--text);
+  box-shadow: 0 0 0 1px var(--text);
+}
+.play-rail-row[data-lost="true"],
+.play-rail-chip[data-lost="true"] {
+  opacity: 0.45;
+}
+.play-rail-row:focus-visible,
+.play-rail-chip:focus-visible,
+.play-rail-pick:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.play-rail-strip {
+  height: 52px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  scrollbar-width: none;
+}
+.play-rail-chip {
+  position: relative;
+  display: inline-flex;
+  min-width: 44px;
+  height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  color: var(--text);
+}
+.play-rail-pick {
+  height: 36px;
+  flex: none;
+  align-self: center;
+  padding: 0 14px;
+  border: 1px dashed var(--accent-text);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.play-rail-pick[aria-pressed="true"] {
+  border: 1px solid var(--text);
+  background: var(--text);
+  color: var(--bg);
+}
+@media (pointer: coarse) {
+  .play-rail-pick {
+    height: 44px;
+  }
+}
+
+/* Which table is on screen and whose turn it is. */
+.play-where {
+  display: inline-flex;
+  height: 36px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* Something happened on a table that is not being looked at. */
+.play-news {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--text);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 22%, transparent);
+}
+
+/* The mark beside the name of whoever holds priority. */
+.play-priority {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--accent-text);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-text) 70%, transparent);
+  animation: play-pulse 1.6s ease-out infinite;
+}
+@keyframes play-pulse {
+  to {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+
+/* A life change, shown beside the total for a moment. */
+.play-delta {
+  animation: play-delta 1.7s ease-out both;
+}
+@keyframes play-delta {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  14% {
+    opacity: 1;
+    transform: none;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.play-panel {
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 var(--key-hi),
+    0 18px 50px rgba(0, 0, 0, 0.55);
+}
+
+.play-rise {
+  animation: play-rise 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes play-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.play-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 24%, transparent) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .play-rail-row {
+    transition: none;
+  }
+  .play-priority,
+  .play-delta,
+  .play-rise {
+    animation: none;
+  }
+}

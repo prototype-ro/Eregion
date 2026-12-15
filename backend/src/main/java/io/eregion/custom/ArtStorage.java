@@ -21,6 +21,13 @@ import io.eregion.common.AdvisoryLock;
 @Service
 public class ArtStorage {
 
+	/**
+	 * Every table that holds uploaded images. Each has id, user_id, content_type, data, size_bytes, stored_in and
+	 * created_at, and a trigger that notes a deleted bucket image in art_garbage. Ids are random UUIDs, so they share one
+	 * key space in the bucket.
+	 */
+	public static final List<String> TABLES = List.of("custom_printings", "play_looks");
+
 	private static final long LOCK_KEY = 0x45726567_09L;
 	private static final int MOVE_PER_RUN = 25;
 	private static final Logger log = LoggerFactory.getLogger(ArtStorage.class);
@@ -83,22 +90,27 @@ public class ArtStorage {
 		}
 	}
 
-	/** Moves up to a batch of images from the database into the bucket. Returns how many moved. */
+	/** Moves up to a batch of images from the database into the bucket, from each table in turn. Returns how many moved. */
 	public int moveBatch() {
-		List<UUID> ids = jdbc.sql("SELECT id FROM custom_printings WHERE stored_in = 'database' AND data IS NOT NULL ORDER BY created_at LIMIT :n")
-				.param("n", MOVE_PER_RUN).query(UUID.class).list();
 		int moved = 0;
-		for (UUID id : ids) {
-			var row = jdbc.sql("SELECT content_type, data FROM custom_printings WHERE id = :id AND stored_in = 'database'").param("id", id)
-					.query((rs, n) -> new Object[] { rs.getString("content_type"), rs.getBytes("data") }).optional();
-			if (row.isEmpty()) {
-				continue;
+		for (String table : TABLES) {
+			List<UUID> ids = jdbc.sql("SELECT id FROM " + table + " WHERE stored_in = 'database' AND data IS NOT NULL ORDER BY created_at LIMIT :n")
+					.param("n", MOVE_PER_RUN - moved).query(UUID.class).list();
+			for (UUID id : ids) {
+				var row = jdbc.sql("SELECT content_type, data FROM " + table + " WHERE id = :id AND stored_in = 'database'").param("id", id)
+						.query((rs, n) -> new Object[] { rs.getString("content_type"), rs.getBytes("data") }).optional();
+				if (row.isEmpty()) {
+					continue;
+				}
+				bucket.put(id, (byte[]) row.get()[1], (String) row.get()[0]);
+				moved += jdbc.sql("UPDATE " + table + " SET stored_in = 's3', data = NULL WHERE id = :id AND stored_in = 'database'").param("id", id).update();
 			}
-			bucket.put(id, (byte[]) row.get()[1], (String) row.get()[0]);
-			moved += jdbc.sql("UPDATE custom_printings SET stored_in = 's3', data = NULL WHERE id = :id AND stored_in = 'database'").param("id", id).update();
+			if (moved >= MOVE_PER_RUN) {
+				break;
+			}
 		}
 		if (moved > 0) {
-			log.info("Moved {} images of custom art to the bucket", moved);
+			log.info("Moved {} uploaded images to the bucket", moved);
 		}
 		return moved;
 	}

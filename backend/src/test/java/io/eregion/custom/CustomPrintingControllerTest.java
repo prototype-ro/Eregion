@@ -42,8 +42,7 @@ class CustomPrintingControllerTest extends PostgresTest {
 	void upload_storesTheCustomPrinting() throws Exception {
 		CustomPrintingRepository repository = new CustomPrintingRepository(jdbc);
 		CardRepository cards = new CardRepository(jdbc);
-		CustomPrintingController controller = new CustomPrintingController(repository, cards, noLimits(), new ArtStorage(jdbc, new io.eregion.common.AdvisoryLock(dataSource), (ArtStore) null),
-				new io.eregion.admin.AdminAccess(new io.eregion.auth.UserRepository(jdbc), ""), 100, 20480);
+		CustomPrintingController controller = new CustomPrintingController(repository, cards, noLimits(), uploads("", 100));
 
 		UUID userId = newUser("custom-upload@example.com");
 		Card card = cards.upsert(card("Upload Test Card"));
@@ -67,9 +66,14 @@ class CustomPrintingControllerTest extends PostgresTest {
 	}
 
 	private static CustomPrintingController controller(String adminEmails) {
-		return new CustomPrintingController(new CustomPrintingRepository(jdbc), new CardRepository(jdbc), noLimits(),
-				new ArtStorage(jdbc, new io.eregion.common.AdvisoryLock(dataSource), (ArtStore) null),
-				new io.eregion.admin.AdminAccess(new io.eregion.auth.UserRepository(jdbc), adminEmails), 1, 20480);
+		return new CustomPrintingController(new CustomPrintingRepository(jdbc), new CardRepository(jdbc), noLimits(), uploads(adminEmails, 1));
+	}
+
+	/** The shared upload rules with images kept in the database. */
+	static ArtUploads uploads(String adminEmails, long perUserMb) {
+		return new ArtUploads(jdbc, new ArtStorage(jdbc, new io.eregion.common.AdvisoryLock(dataSource), (ArtStore) null),
+				new io.eregion.admin.AdminAccess(new io.eregion.auth.UserRepository(jdbc), adminEmails),
+				new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource), perUserMb, 20480);
 	}
 
 	@Test
@@ -97,7 +101,7 @@ class CustomPrintingControllerTest extends PostgresTest {
 
 	private static RateLimits noLimits() {
 		return new RateLimits(new RateLimitProperties(
-				false, false, "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1));
+				false, false, "", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1));
 	}
 
 	private static Card card(String name) {

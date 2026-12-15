@@ -29,5 +29,9 @@ public record RateLimitProperties(
 		@DefaultValue("20") int advancedSearchPerUserMinute,
 		@DefaultValue("30") int analysisPerUserMinute,
 		@DefaultValue("30") int proxyPerUserMinute,
-		@DefaultValue("30") int lorePerUserMinute) {
+		@DefaultValue("30") int lorePerUserMinute,
+		/** Opening, joining, leaving and changing a seat in a play lobby. Reading one, which a table does every two seconds, is not counted. */
+		@DefaultValue("60") int playPerUserMinute,
+		/** Lobby codes that lead nowhere. */
+		@DefaultValue("20") int playMissPerUserMinute) {
 }

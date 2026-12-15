@@ -88,6 +88,11 @@ public class DataExportController {
 				       '/api/custom-printings/' || cp.id || '/image' AS image
 				  FROM custom_printings cp JOIN cards c ON c.id = cp.card_id WHERE cp.user_id = :u ORDER BY cp.created_at
 				""").param("u", user).query().listOfRows());
+		out.put("playLooks", jdbc.sql("""
+				SELECT l.id, l.kind, l.label, l.content_type AS "type", l.size_bytes AS "bytes", l.created_at::text AS "createdAt",
+				       '/api/play/looks/' || l.id || '/image' AS image
+				  FROM play_looks l WHERE l.user_id = :u ORDER BY l.created_at
+				""").param("u", user).query().listOfRows());
 		out.put("following", jdbc.sql("""
 				SELECT d.name AS deck, f.created_at::text AS "since" FROM deck_follows f JOIN decks d ON d.id = f.deck_id
 				 WHERE f.user_id = :u ORDER BY f.created_at

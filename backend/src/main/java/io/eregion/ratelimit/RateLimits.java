@@ -110,6 +110,16 @@ public class RateLimits {
 		check("url-import:" + user, properties.urlImportPerUserHour(), HOUR, "imports from a link");
 	}
 
+	/** Opening, joining, leaving and changing a seat in a play lobby. Reading one, which a table does every two seconds, is not counted. */
+	public void play(UUID user) {
+		check("play:" + user, properties.playPerUserMinute(), MINUTE, "lobby changes");
+	}
+
+	/** A lobby code that leads nowhere. Counted so nobody can try codes until one opens a stranger's lobby. */
+	public void playCodeMiss(UUID user) {
+		check("play-miss:" + user, properties.playMissPerUserMinute(), MINUTE, "lobby links that lead nowhere");
+	}
+
 	private void check(String key, int limit, Duration window, String what) {
 		if (!properties.enabled()) {
 			return;

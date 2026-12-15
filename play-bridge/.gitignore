@@ -1,0 +1,4 @@
+target/
+# written by the XMage classes when they load in this folder
+db/
+mageserver.log

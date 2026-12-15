@@ -83,4 +83,26 @@ class ArtStorageTest extends PostgresTest {
 		assertThat(storage.collectGarbage()).isPositive();
 		assertThatThrownBy(() -> bucket.get(id)).isInstanceOf(NoSuchKeyException.class);
 	}
+
+	@Test
+	void sleevesAndPlaymatsMoveAndAreRemovedTheSameWay() {
+		ArtStorage storage = new ArtStorage(jdbc, new AdvisoryLock(dataSource), bucket);
+		UUID owner = user("bucket-look@example.com");
+		byte[] image = { 4, 5, 6 };
+		UUID id = jdbc.sql("""
+				INSERT INTO play_looks (user_id, kind, label, content_type, data, size_bytes, width, height)
+				VALUES (:user, 'playmat', 'mat', 'image/png', :data, 3, 12, 7) RETURNING id
+				""").param("user", owner).param("data", image).query(UUID.class).single();
+
+		while (storage.moveBatch() > 0) {
+			// Earlier tests may have left database rows too; move them all.
+		}
+		assertThat(jdbc.sql("SELECT stored_in FROM play_looks WHERE id = :id").param("id", id).query(String.class).single()).isEqualTo("s3");
+		assertThat(bucket.get(id)).containsExactly(image);
+
+		// Deleting the account takes the look by cascade; the trigger leaves a note and the job removes the object.
+		jdbc.sql("DELETE FROM users WHERE id = :id").param("id", owner).update();
+		assertThat(storage.collectGarbage()).isPositive();
+		assertThatThrownBy(() -> bucket.get(id)).isInstanceOf(NoSuchKeyException.class);
+	}
 }

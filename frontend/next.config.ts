@@ -4,6 +4,15 @@ const dev = process.env.NODE_ENV !== "production";
 
 // What the browser may load. Scripts and styles need 'unsafe-inline' for the data Next puts in the page and
 // the theme script that runs before first paint. Development also needs eval and a socket for hot reload.
+// The play bridge is a WebSocket on another origin: the table may connect to it and nowhere else.
+const bridge = (() => {
+  try {
+    return process.env.NEXT_PUBLIC_PLAY_BRIDGE_URL ? ` ${new URL(process.env.NEXT_PUBLIC_PLAY_BRIDGE_URL).origin}` : "";
+  } catch {
+    return "";
+  }
+})();
+
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
@@ -11,7 +20,7 @@ const csp = [
   "img-src 'self' data: blob: https://cards.scryfall.io",
   "font-src 'self' data:",
   // Scryfall too: the deck page reads a commander's art pixels (lib/artColor.ts) to colour its graphs.
-  `connect-src 'self' https://cards.scryfall.io${dev ? " ws: wss:" : ""}`,
+  `connect-src 'self' https://cards.scryfall.io${bridge}${dev ? " ws: wss: blob:" : ""}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

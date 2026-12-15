@@ -105,13 +105,33 @@ public class SecurityConfig {
 		return source;
 	}
 
+	/**
+	 * The play bridge's secret: optional (the bridge's paths find nothing without it), but when set it must be long, and
+	 * it must not be a secret that opens anything else, since the bridge's server holds it.
+	 */
+	static void checkBridgeSecret(String bridgeSecret, String loginSecret, String proxySecret) {
+		if (bridgeSecret == null || bridgeSecret.isBlank()) {
+			return;
+		}
+		if (bridgeSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+			throw new IllegalStateException("EREGION_PLAY_BRIDGE_SECRET must be at least 32 bytes, for example the output of: openssl rand -base64 48");
+		}
+		if (bridgeSecret.equals(loginSecret) || bridgeSecret.equals(proxySecret)) {
+			throw new IllegalStateException("EREGION_PLAY_BRIDGE_SECRET must differ from EREGION_JWT_SECRET and EREGION_PROXY_SECRET");
+		}
+	}
+
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, CorsProperties corsProperties, JwtDecoder jwtDecoder,
-			@org.springframework.beans.factory.annotation.Value("${eregion.rate.proxy-secret:}") String proxySecret) throws Exception {
+	SecurityFilterChain securityFilterChain(HttpSecurity http, CorsProperties corsProperties, JwtDecoder jwtDecoder, JwtProperties jwtProperties,
+			@org.springframework.beans.factory.annotation.Value("${eregion.rate.proxy-secret:}") String proxySecret,
+			@org.springframework.beans.factory.annotation.Value("${eregion.play.bridge-secret:}") String bridgeSecret) throws Exception {
+		checkBridgeSecret(bridgeSecret, jwtProperties.secret(), proxySecret);
 		if (!proxySecret.isBlank()) {
 			// The site runs on another host and is the only caller the API answers; see SiteOnlyFilter.
 			http.addFilterBefore(new SiteOnlyFilter(proxySecret), org.springframework.security.web.context.SecurityContextHolderFilter.class);
 		}
+		// The play bridge's paths answer only to its own secret, directly or through the site's proxy; see BridgeOnlyFilter.
+		http.addFilterBefore(new BridgeOnlyFilter(bridgeSecret), BearerTokenAuthenticationFilter.class);
 		http
 				.csrf(csrf -> csrf.disable())
 				.headers(headers -> headers
@@ -123,6 +143,8 @@ public class SecurityConfig {
 						.requestMatchers("/api/auth/**", "/api/health", "/error", "/api/digest/unsubscribe").permitAll()
 						// Public decks and the art in them can be read without an account.
 						.requestMatchers(org.springframework.http.HttpMethod.GET, "/api/explore", "/api/explore/*", "/api/explore/*/analysis", "/api/explore/commanders", "/api/explore/*/history", "/api/explore/*/diff", "/api/custom-printings/*/image").permitAll()
+						// Only the play bridge, let in by BridgeOnlyFilter; without that filter these paths stay shut.
+						.requestMatchers("/api/play/bridge/**").hasRole(BridgeOnlyFilter.ROLE)
 						.anyRequest().authenticated())
 				.addFilterBefore(new SameOriginFilter(corsProperties.allowedOrigins()), BearerTokenAuthenticationFilter.class)
 				.oauth2ResourceServer(oauth -> oauth

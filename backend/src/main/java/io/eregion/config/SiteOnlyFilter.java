@@ -18,6 +18,9 @@ import jakarta.servlet.http.HttpServletResponse;
  * X-Eregion-Proxy; any request without it is answered 404, as if nothing were there, so nobody can skip the site and its
  * limits. The health check stays open, for the host's own check and an uptime monitor. Installed only when a secret
  * is set: on one machine the site and the API share a proxy and there is no secret.
+ *
+ * The play bridge's paths are left to BridgeOnlyFilter, which answers 404 to anything without the bridge's own secret:
+ * the bridge is a server of ours that may call the API directly, not through the site.
  */
 final class SiteOnlyFilter extends OncePerRequestFilter {
 
@@ -32,6 +35,9 @@ final class SiteOnlyFilter extends OncePerRequestFilter {
 	@Override
 	protected boolean shouldNotFilter(HttpServletRequest request) {
 		String method = request.getMethod();
+		if (BridgeOnlyFilter.isBridgePath(request.getRequestURI())) {
+			return true;
+		}
 		return ("GET".equals(method) || "HEAD".equals(method)) && "/api/health".equals(request.getRequestURI());
 	}
 
