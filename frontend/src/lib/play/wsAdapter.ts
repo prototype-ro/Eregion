@@ -8,6 +8,16 @@ import type { ClientMessage, EngineAdapter, LinkStatus, ServerMessage } from "./
 
 const RETRY_MS = [500, 1000, 2000, 4000, 8000];
 
+/** Whether a parsed frame is a message the table can take: one that would break the drawing is dropped. */
+export function usable(message: unknown): message is ServerMessage {
+  if (!message || typeof message !== "object") return false;
+  const m = message as { t?: unknown; state?: { seats?: unknown; stack?: unknown; combat?: unknown } | null; prompt?: unknown };
+  if (typeof m.t !== "string") return false;
+  if (m.t === "state") return !!m.state && typeof m.state === "object" && Array.isArray(m.state.seats) && Array.isArray(m.state.stack) && Array.isArray(m.state.combat);
+  if (m.t === "prompt") return m.prompt === null || (typeof m.prompt === "object" && typeof (m.prompt as { id?: unknown }).id === "string" && typeof (m.prompt as { kind?: unknown }).kind === "string");
+  return true;
+}
+
 /**
  * `url` may be a function: it is called for every connection, the first and each reconnect, so an address that
  * carries a short-lived ticket is always fresh. When it throws on the first connection, connect() rejects with that
@@ -34,9 +44,26 @@ export function createSocketAdapter(url: string | (() => Promise<string>)): Engi
       return;
     }
     if (closed) return;
-    const current = new WebSocket(address);
-    socket = current;
     let opened = false;
+    const lost = () => {
+      if (!opened && onFirst) {
+        status("closed");
+        onFirst.reject(new Error("The game server cannot be reached."));
+        return;
+      }
+      status("connecting");
+      timer = setTimeout(() => void open(), RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
+      attempt += 1;
+    };
+    let current: WebSocket;
+    try {
+      current = new WebSocket(address);
+    } catch {
+      // An address the browser refuses (a wrong scheme) throws here instead of closing.
+      lost();
+      return;
+    }
+    socket = current;
     current.onopen = () => {
       opened = true;
       attempt = 0;
@@ -50,18 +77,11 @@ export function createSocketAdapter(url: string | (() => Promise<string>)): Engi
       } catch {
         return;
       }
-      if (message && typeof message === "object" && typeof message.t === "string") listeners.forEach((listener) => listener(message));
+      if (usable(message)) listeners.forEach((listener) => listener(message));
     };
     current.onclose = () => {
       if (closed || socket !== current) return;
-      if (!opened && onFirst) {
-        status("closed");
-        onFirst.reject(new Error("The game server cannot be reached."));
-        return;
-      }
-      status("connecting");
-      timer = setTimeout(() => void open(), RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
-      attempt += 1;
+      lost();
     };
   }
 

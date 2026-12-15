@@ -37,7 +37,8 @@ export const initialSession: Session = { ready: false, you: null, state: null, p
 
 export function sessionReducer(session: Session, action: SessionAction): Session {
   if (action.type === "answered") return { ...session, prompt: null, error: null, errorPrompt: null };
-  if (action.type === "link") return { ...session, link: action.status };
+  // A prompt does not survive the connection: the bridge sends the open one again after a reconnect, with its own id.
+  if (action.type === "link") return action.status === "open" ? { ...session, link: action.status } : { ...session, link: action.status, prompt: null };
   if (action.type === "failed") return { ...session, link: "closed", error: action.message };
   const message = action.message;
   switch (message.t) {

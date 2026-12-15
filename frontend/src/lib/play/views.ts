@@ -17,11 +17,13 @@ export function homeIndex(state: TableState, you: SeatId | null): number {
 }
 
 /** The seats whose tables hold these objects (battlefield, graveyard, exile, command zone). Hands and the stack are on screen in every view. */
-function boardsOf(state: TableState, ids: readonly ObjectId[]): number[] {
-  const wanted = new Set(ids);
+function boardsOf(state: TableState, ids: readonly string[], seats: readonly SeatId[] = []): number[] {
+  // A choice may name a player as well as a card ("target player"): a seat id among the ids counts as that seat's table.
+  const wanted = new Set<string>(ids);
+  const named = new Set<string>([...seats, ...ids]);
   const found: number[] = [];
   state.seats.forEach((seat, index) => {
-    if ([seat.battlefield, seat.graveyard, seat.exile, seat.command].some((zone) => zone.some((object) => wanted.has(object.id)))) found.push(index);
+    if (named.has(seat.id) || [seat.battlefield, seat.graveyard, seat.exile, seat.command].some((zone) => zone.some((object) => wanted.has(object.id)))) found.push(index);
   });
   return found;
 }
@@ -50,7 +52,7 @@ export function actionView(state: TableState, prompt: Prompt | null, you: SeatId
         // On the player's own turn their table is where they play. On someone else's they may be watching: stay.
         return state.activeSeat === you && state.combat.length === 0 ? mine : null;
       case "pick":
-        return toBoards(boardsOf(state, prompt.objects));
+        return toBoards(boardsOf(state, prompt.objects, prompt.seats));
       case "order":
         return toBoards(boardsOf(state, prompt.objects));
       case "distribute":
@@ -79,9 +81,11 @@ export function cycleView(state: TableState, view: TableView, you: SeatId | null
   return { kind: "seat", index: (((from + step) % count) + count) % count };
 }
 
+const ids = (zone: readonly { id: ObjectId }[]) => zone.map((object) => object.id).join(",");
+
 /** What a seat's table looks like, as one string: when it changes, something happened there. */
 export function boardMark(seat: Seat): string {
-  return [seat.life, seat.lost, seat.graveyard.length, seat.exile.length, seat.command.length, seat.battlefield.map((object) => `${object.id}${object.tapped ? "t" : ""}${object.damage}${object.power ?? ""}${object.toughness ?? ""}`).join(",")].join("|");
+  return [seat.life, seat.lost, ids(seat.graveyard), ids(seat.exile), ids(seat.command), seat.battlefield.map((object) => `${object.id}${object.tapped ? "t" : ""}${object.damage}${object.power ?? ""}${object.toughness ?? ""}`).join(",")].join("|");
 }
 
 /** The seats whose tables changed between two snapshots. */

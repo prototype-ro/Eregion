@@ -78,6 +78,7 @@ export function keepSelection(prompt: Prompt, old: Selection): Selection {
 /** Adds or removes a pick. With room for one only, a new pick replaces the old. */
 export function togglePick(picks: string[], id: string, max: number): string[] {
   if (picks.includes(id)) return picks.filter((picked) => picked !== id);
+  if (max <= 0) return picks;
   if (max <= 1) return [id];
   return picks.length >= max ? picks : [...picks, id];
 }
