@@ -20,7 +20,7 @@ const csp = [
   "img-src 'self' data: blob: https://cards.scryfall.io",
   "font-src 'self' data:",
   // Scryfall too: the deck page reads a commander's art pixels (lib/artColor.ts) to colour its graphs.
-  `connect-src 'self' https://cards.scryfall.io${bridge}${dev ? " ws: wss:" : ""}`,
+  `connect-src 'self' https://cards.scryfall.io${bridge}${dev ? " ws: wss: blob:" : ""}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
