@@ -1,0 +1,42 @@
+# Atraxa, Reborn (e30dd0b6-43f4-4a4d-a0e0-efe467d9f123) v20 on Equipment 860, saved 2026-10-07, note: try equipment
+board	qty	name	mana_cost	mv	type_line	identity	commander_legality	price_usd	tags	oracle
+commander	1	Atraxa, Praetors' Voice	{G}{W}{U}{B}	4.0	Legendary Creature — Phyrexian Angel Horror	WUBG	legal	26.89	Lifegain	Flying, vigilance, deathtouch, lifelink | At the beginning of your end step, proliferate. (Choose any number of permanents and/or players, then give each another counter of each kind already there.)
+main	1	Arcane Signet	{2}	2.0	Artifact		legal	0.38	Ramp	{T}: Add one mana of any color in your commander's color identity.
+main	1	Beast Within	{2}{G}	3.0	Instant	G	legal	0.42	Removal,Tokens	Destroy target permanent. Its controller creates a 3/3 green Beast creature token.
+main	1	Birds of Paradise	{G}	1.0	Creature — Bird	G	legal	9.09	Ramp	Flying | {T}: Add one mana of any color.
+main	1	Breeding Pool		0.0	Land — Forest Island	UG	legal	5.28		({T}: Add {G} or {U}.) | As this land enters, you may pay 2 life. If you don't, it enters tapped.
+main	1	Command Tower		0.0	Land		legal	0.41		{T}: Add one mana of any color in your commander's color identity.
+main	1	Commander's Sphere	{3}	3.0	Artifact		legal	0.22	Card Draw,Ramp	{T}: Add one mana of any color in your commander's color identity. | Sacrifice this artifact: Draw a card.
+main	1	Consecrated Sphinx	{4}{U}{U}	6.0	Creature — Sphinx	U	legal	33.28	Card Draw,Stax,game_changer	Flying | Whenever an opponent draws a card, you may draw two cards.
+main	1	Counterspell	{U}{U}	2.0	Instant	U	legal	4.02	Counterspell	Counter target spell.
+main	1	Cultivate	{2}{G}	3.0	Sorcery	G	legal	0.33	Ramp,Tutor	Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.
+main	1	Cyclonic Rift	{1}{U}	2.0	Instant	U	legal	38.41	Board Wipe,Removal,game_changer	Return target nonland permanent you don't control to its owner's hand. | Overload {6}{U} (You may cast this spell for its overload cost. If you do, change "target" in its text to "each.")
+main	1	Exotic Orchard		0.0	Land		legal	0.50		{T}: Add one mana of any color that a land an opponent controls could produce.
+main	1	Farseek	{1}{G}	2.0	Sorcery	G	legal	1.40	Ramp,Tutor	Search your library for a Plains, Island, Swamp, or Mountain card, put it onto the battlefield tapped, then shuffle.
+main	1	Fellwar Stone	{2}	2.0	Artifact		legal	0.99	Ramp	{T}: Add one mana of any color that a land an opponent controls could produce.
+main	1	Fierce Guardianship	{2}{U}	3.0	Instant	U	legal	65.54	Counterspell,game_changer	If you control a commander, you may cast this spell without paying its mana cost. | Counter target noncreature spell.
+main	1	Godless Shrine		0.0	Land — Plains Swamp	WB	legal	6.71		({T}: Add {W} or {B}.) | As this land enters, you may pay 2 life. If you don't, it enters tapped.
+main	1	Hallowed Fountain		0.0	Land — Plains Island	WU	legal	6.88		({T}: Add {W} or {U}.) | As this land enters, you may pay 2 life. If you don't, it enters tapped.
+main	1	Heroic Intervention	{1}{G}	2.0	Instant	G	legal	16.12	Protection	Permanents you control gain hexproof and indestructible until end of turn.
+main	1	Jace, the Mind Sculptor	{2}{U}{U}	4.0	Legendary Planeswalker — Jace	U	legal	27.02	Card Draw,Removal	+2: Look at the top card of target player's library. You may put that card on the bottom of that player's library. | 0: Draw three cards, then put two cards from your hand on top of your library in any order. | −1: Return target creature to its owner's hand. | −12: Exile all cards from target player's library, then that player shuffles their hand into their library.
+main	1	Kodama's Reach	{2}{G}	3.0	Sorcery — Arcane	G	legal	1.86	Ramp,Tutor	Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.
+main	1	Lightning Greaves	{2}	2.0	Artifact — Equipment		legal	4.36	Protection	Equipped creature has haste and shroud. (It can't be the target of spells or abilities.) | Equip {0}
+main	1	Mana Drain	{U}{U}	2.0	Instant	U	legal	48.62	Counterspell,Ramp	Counter target spell. At the beginning of your next main phase, add an amount of {C} equal to that spell's mana value.
+main	1	Mind Stone	{2}	2.0	Artifact		legal	0.29	Card Draw,Ramp	{T}: Add {C}. | {1}, {T}, Sacrifice this artifact: Draw a card.
+main	1	Mystic Remora	{U}	1.0	Enchantment	U	legal	12.26	Card Draw,Stax	Cumulative upkeep {1} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.) | Whenever an opponent casts a noncreature spell, you may draw a card unless that player pays {4}.
+main	1	Nissa, Who Shakes the World	{3}{G}{G}	5.0	Legendary Planeswalker — Nissa	G	legal	3.65	Protection,Ramp,Tutor	Whenever you tap a Forest for mana, add an additional {G}. | +1: Put three +1/+1 counters on up to one target noncreature land you control. Untap it. It becomes a 0/0 Elemental creature with vigilance and haste that's still a land. | −8: You get an emblem with "Lands you control have indestructible." Search your library for any number of Forest cards, put them onto the battlefield tapped, then shuffle.
+main	1	Oblivion Ring	{2}{W}	3.0	Enchantment	W	legal	0.29	Removal	When this enchantment enters, exile another target nonland permanent. | When this enchantment leaves the battlefield, return the exiled card to the battlefield under its owner's control.
+main	1	Overgrown Tomb		0.0	Land — Swamp Forest	BG	legal	5.24		({T}: Add {B} or {G}.) | As this land enters, you may pay 2 life. If you don't, it enters tapped.
+main	1	Reclamation Sage	{2}{G}	3.0	Creature — Elf Shaman	G	legal	0.35	Removal	When this creature enters, you may destroy target artifact or enchantment.
+main	1	Rhystic Study	{2}{U}	3.0	Enchantment	U	legal	68.13	Card Draw,Stax,game_changer	Whenever an opponent casts a spell, you may draw a card unless that player pays {1}.
+main	1	Smothering Tithe	{3}{W}	4.0	Enchantment	W	legal	61.45	Card Draw,Ramp,Stax,Tokens,game_changer	Whenever an opponent draws a card, that player may pay {2}. If the player doesn't, you create a Treasure token. (It's an artifact with "{T}, Sacrifice this token: Add one mana of any color.")
+main	1	Sol Ring	{1}	1.0	Artifact		legal	1.13	Ramp	{T}: Add {C}{C}.
+main	1	Solemn Simulacrum	{4}	4.0	Artifact Creature — Golem		legal	0.39	Card Draw,Ramp,Tutor	When this creature enters, you may search your library for a basic land card, put that card onto the battlefield tapped, then shuffle. | When this creature dies, you may draw a card.
+main	1	Swan Song	{U}	1.0	Instant	U	legal	12.65	Counterspell,Tokens	Counter target enchantment, instant, or sorcery spell. Its controller creates a 2/2 blue Bird creature token with flying.
+main	1	Swords to Plowshares	{W}	1.0	Instant	W	legal	1.11	Lifegain,Removal	Exile target creature. Its controller gains life equal to its power.
+main	1	Sylvan Caryatid	{1}{G}	2.0	Creature — Plant	G	legal	1.20	Ramp	Defender, hexproof | {T}: Add one mana of any color.
+main	1	Temple Garden		0.0	Land — Forest Plains	WG	legal	2.76		({T}: Add {G} or {W}.) | As this land enters, you may pay 2 life. If you don't, it enters tapped.
+main	1	Tireless Provisioner	{2}{G}	3.0	Creature — Elf Scout	G	legal	2.63	Lifegain,Ramp,Tokens	Landfall — Whenever a land you control enters, create a Food token or a Treasure token. (Food is an artifact with "{2}, {T}, Sacrifice this token: You gain 3 life." Treasure is an artifact with "{T}, Sacrifice this token: Add one mana of any color.")
+main	1	Toxic Deluge	{2}{B}	3.0	Sorcery	B	legal		Board Wipe,Removal	As an additional cost to cast this spell, pay X life. | All creatures get -X/-X until end of turn.
+main	1	Watery Grave		0.0	Land — Island Swamp	UB	legal	4.47		({T}: Add {U} or {B}.) | As this land enters, you may pay 2 life. If you don't, it enters tapped.
+maybe	1	Mana Drain	{U}{U}	2.0	Instant	U	legal	48.62	Counterspell,Ramp	Counter target spell. At the beginning of your next main phase, add an amount of {C} equal to that spell's mana value.

@@ -22,6 +22,8 @@ public final class BridgeServer {
     /** Tickets already used (jti to expiry, epoch seconds): a ticket opens one connection. */
     private final Map<String, Long> usedTickets = new ConcurrentHashMap<>();
     private Javalin app;
+    private volatile long engineCheckedAt;
+    private volatile boolean engineUp;
 
     private record Bound(Room room, Room.Client client) {
     }
@@ -56,6 +58,16 @@ public final class BridgeServer {
                 rooms.values().forEach(r -> all.add(r.describe()));
                 ctx.contentType("application/json").result(all.toString());
             });
+            // Cuts one seat's engine connection, to try the reconnect: /debug/drop?room=dev-x&seat=0
+            app.get("/debug/drop", ctx -> {
+                Room r = rooms.get(String.valueOf(ctx.queryParam("room")));
+                if (r == null) {
+                    ctx.status(404).result("no such room");
+                    return;
+                }
+                r.debugDropEngine(Integer.parseInt(String.valueOf(ctx.queryParam("seat"))));
+                ctx.result("dropped");
+            });
         }
         app.ws("/ws", ws -> {
             ws.onConnect(this::connect);
@@ -68,7 +80,7 @@ public final class BridgeServer {
             ws.onClose(ctx -> gone(ctx.sessionId()));
             ws.onError(ctx -> gone(ctx.sessionId()));
         });
-        app.start(config.port());
+        app.start(config.bindHost(), config.port());
         return this;
     }
 
@@ -192,12 +204,26 @@ public final class BridgeServer {
         }
     }
 
+    /** Whether the engine's port answers; asked at most once every few seconds, however often /health is called. */
     private boolean engineReachable() {
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress(config.xmageHost(), config.xmagePort()), 800);
-            return true;
-        } catch (Exception e) {
-            return false;
+        long now = System.currentTimeMillis();
+        if (now - engineCheckedAt < 5_000) {
+            return engineUp;
+        }
+        synchronized (this) {
+            if (System.currentTimeMillis() - engineCheckedAt < 5_000) {
+                return engineUp;
+            }
+            boolean up;
+            try (Socket s = new Socket()) {
+                s.connect(new InetSocketAddress(config.xmageHost(), config.xmagePort()), 800);
+                up = true;
+            } catch (Exception e) {
+                up = false;
+            }
+            engineUp = up;
+            engineCheckedAt = System.currentTimeMillis();
+            return up;
         }
     }
 }

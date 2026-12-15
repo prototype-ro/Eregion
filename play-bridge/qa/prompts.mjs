@@ -270,7 +270,7 @@ const seenLogs = [];
 pa.onMessage = (m, pl) => {
   if (m.t === "log") {
     seenLogs.push(m.text);
-    const c = m.text.match(/^Caster casts (.+?) \[/);
+    const c = m.text.match(/^Caster casts (.+?)(?: \[| targeting | from )/);
     if (c) cast.add(c[1]);
   }
   if (m.t === "state") {

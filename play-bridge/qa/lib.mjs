@@ -377,6 +377,10 @@ export function defaultStrategy(p, pl) {
     case "blockers": {
       const blocks = [];
       const used = new Set();
+      // The same blockers prompt back (the bridge refused the block): do not send the same block for ever.
+      const blockKey = JSON.stringify([s.turn, p.canBlock, p.attackers]);
+      pl.blockRepeat = pl.blockRepeat && pl.blockRepeat.key === blockKey ? { key: blockKey, n: pl.blockRepeat.n + 1 } : { key: blockKey, n: 0 };
+      if (pl.blockRepeat.n >= 1) return { kind: "blockers", blocks };
       for (const a of p.attackers) {
         const att = findObj(s, a);
         for (const b of p.canBlock) {

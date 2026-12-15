@@ -92,13 +92,13 @@ public final class Table {
         }
     }
 
-    /** XMage's text with tags removed and the generated user names replaced by display names. */
+    /** XMage's text as a player reads it: tags and object tags removed, generated user names replaced by display names. */
     public String display(String html) {
-        String text = Texts.plain(html);
+        Map<String, String> names = new HashMap<>();
         for (SeatMeta s : byId.values()) {
-            text = text.replace(s.xmageName, s.displayName);
+            names.put(s.xmageName, s.displayName);
         }
-        return text;
+        return Texts.clean(Texts.withDisplayNames(Texts.plain(html), names));
     }
 
     /** The one seat whose deck has a card of this name, or null when none or several do. */

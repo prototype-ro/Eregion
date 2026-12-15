@@ -28,6 +28,17 @@ public final class Main {
         if (!config.dev() && config.bridgeSecret().isBlank()) {
             System.err.println("EREGION_PLAY_BRIDGE_SECRET is not set: the Eregion API will refuse the bridge.");
         }
+        if (config.dev() && !config.loopbackOnly()) {
+            System.err.println("Dev mode takes unsigned connections, so it only runs bound to this machine. "
+                    + "BRIDGE_BIND is " + config.bindHost() + ": unset it (dev mode binds to 127.0.0.1), or drop --dev.");
+            System.exit(2);
+        }
+        if (config.dev()) {
+            System.out.println("==========================================================================");
+            System.out.println("  DEV MODE: anyone who can reach this port can sit in any seat, unsigned.");
+            System.out.println("  Listening on " + config.bindHost() + " only. Never use this for real games.");
+            System.out.println("==========================================================================");
+        }
         System.out.println("[bridge] card names known to the engine: " + DeckResolver.warmUp());
         BridgeServer server = new BridgeServer(config, new LobbySource.Http(config.apiUrl(), config.bridgeSecret())).start();
         Runtime.getRuntime().addShutdownHook(new Thread(server::stop));

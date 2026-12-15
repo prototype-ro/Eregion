@@ -47,17 +47,33 @@ public final class Prompts {
             return Texts.plain(html);
         }
 
-        /** Ids the engine offers: the targets, or the shown cards when it names no targets. */
+        /**
+         * Ids the engine will take. For a pick among shown cards (a library search) XMage sends
+         * every card of the zone and names the ones that may be chosen in the option
+         * "possibleTargets"; when that option is missing none of them may. Only for ordering
+         * triggers are the shown entries themselves the candidates.
+         */
+        @SuppressWarnings("unchecked")
         public Set<UUID> candidates() {
+            Object possible = options == null ? null : options.get("possibleTargets");
+            if (possible instanceof Collection<?> c) {
+                return new LinkedHashSet<>((Collection<UUID>) c);
+            }
             if (targets != null && !targets.isEmpty()) {
                 return targets;
             }
-            return cards1 == null ? Set.of() : cards1.keySet();
+            if (isTriggerOrder() && cards1 != null) {
+                return cards1.keySet();
+            }
+            return Set.of();
         }
 
+        /** How many picks the engine has taken so far for this question: its list of them, or the counter in its text. */
         public int chosenCount() {
             Object chosen = options == null ? null : options.get("chosenTargets");
-            return chosen instanceof Collection<?> c ? c.size() : 0;
+            int listed = chosen instanceof Collection<?> c ? c.size() : 0;
+            int[] counter = Texts.selectedOf(text());
+            return Math.max(listed, counter == null ? 0 : counter[0]);
         }
 
         @SuppressWarnings("unchecked")
@@ -179,6 +195,8 @@ public final class Prompts {
         public int maxPicks = 1;
         /** XMage has a way to back out of this question. */
         public boolean cancellable;
+        /** pick: the ids on offer; mana: the sources on offer. An answer naming anything else is refused here. */
+        public final Set<String> offered = new LinkedHashSet<>();
 
         Open(String id, String kind, JsonObject json, EnginePrompt engine) {
             this.id = id;
@@ -198,7 +216,7 @@ public final class Prompts {
         if (source == null) {
             source = Texts.objectId(ep.html());
         }
-        StateMapper.addNullable(p, "source", source == null ? null : source.toString());
+        StateMapper.addNullable(p, "source", sourceInState(t, gv, source));
 
         String text = ep.text();
         String kind;
@@ -218,11 +236,11 @@ public final class Prompts {
             case GAME_SELECT -> {
                 if (ep.isAttackers()) {
                     kind = "attackers";
-                    p.add("canAttack", ids(t, ep.optionIds("possibleAttackers")));
+                    p.add("canAttack", ids(t, withDeclared(ep.optionIds("possibleAttackers"), gv, me, true)));
                     p.add("defenders", defenders(t, gv, me));
                 } else if (ep.isBlockers()) {
                     kind = "blockers";
-                    p.add("canBlock", ids(t, ep.optionIds("possibleBlockers")));
+                    p.add("canBlock", ids(t, withDeclared(ep.optionIds("possibleBlockers"), gv, me, false)));
                     p.add("attackers", attackersOf(gv, me));
                 } else {
                     kind = "priority";
@@ -240,8 +258,10 @@ public final class Prompts {
                 Set<UUID> visible = gv == null ? Set.of() : StateMapper.visibleIds(gv);
                 JsonArray shown = new JsonArray();
                 if (ep.cards1() != null && gv != null) {
+                    Set<UUID> choosable = ep.candidates();
                     for (CardView c : ep.cards1().values()) {
-                        if (!visible.contains(c.getId())) {
+                        // Of a searched zone only the cards that may be chosen are sent; all of it when none may.
+                        if (!visible.contains(c.getId()) && (choosable.isEmpty() || choosable.contains(c.getId()))) {
                             shown.add(StateMapper.shownCard(t, viewer, gv, c));
                         }
                     }
@@ -263,25 +283,23 @@ public final class Prompts {
                             objects.add(c.toString());
                         }
                     }
-                    int[] counter = Texts.selectedOf(text);
-                    int max = 1;
-                    int min = ep.required() ? 1 : 0;
-                    if (counter != null && counter[1] > counter[0]) {
-                        max = counter[1] - counter[0];
-                        if (counter[2] >= 0) {
-                            min = Math.max(0, counter[2] - counter[0]);
-                        }
-                    }
-                    max = Math.max(1, Math.min(max, Math.max(1, objects.size() + seats.size())));
-                    min = Math.min(min, max);
+                    int offered = objects.size() + seats.size();
+                    int[] limits = pickLimits(Texts.selectedOf(text), ep.required(), offered);
+                    int min = limits[0];
+                    int max = limits[1];
                     p.addProperty("min", min);
                     p.addProperty("max", max);
                     p.add("objects", objects);
                     p.add("seats", seats);
-                    p.addProperty("optional", !ep.required());
+                    // "optional" says the same as min 0: no pick is a valid answer. Whether the whole
+                    // action can be backed out of is "cancellable".
+                    p.addProperty("optional", min == 0);
                     p.add("shown", shown);
                     open = new Open(id, kind, p, ep);
                     open.maxPicks = max;
+                    for (UUID c : ep.candidates()) {
+                        open.offered.add(t.protocolId(c));
+                    }
                 }
             }
             case GAME_CHOOSE_ABILITY -> {
@@ -336,7 +354,8 @@ public final class Prompts {
             }
             case GAME_PLAY_MANA, GAME_PLAY_XMANA -> {
                 kind = "mana";
-                p.addProperty("cost", Texts.manaCost(text));
+                String cost = Texts.manaCost(text);
+                p.addProperty("cost", cost);
                 JsonArray payable = new JsonArray();
                 JsonArray pool = new JsonArray();
                 if (gv != null) {
@@ -344,30 +363,34 @@ public final class Prompts {
                     if (gv.getCanPlayObjects() != null) {
                         if (mine != null) {
                             for (PermanentView perm : mine.getBattlefield().values()) {
-                                if (canMakeMana(gv, perm.getId())) {
+                                if (canPayFor(gv, perm.getId(), cost)) {
                                     payable.add(perm.getId().toString());
                                 }
                             }
                         }
                         for (CardView c : gv.getMyHand().values()) {
-                            if (canMakeMana(gv, c.getId())) {
+                            if (canPayFor(gv, c.getId(), cost)) {
                                 payable.add(c.getId().toString());
                             }
                         }
                     }
                     if (mine != null) {
                         ManaPoolView m = mine.getManaPool();
-                        addIf(pool, "W", m.getWhite());
-                        addIf(pool, "U", m.getBlue());
-                        addIf(pool, "B", m.getBlack());
-                        addIf(pool, "R", m.getRed());
-                        addIf(pool, "G", m.getGreen());
-                        addIf(pool, "C", m.getColorless());
+                        // Only the colours that can go towards what is left of the cost.
+                        addIf(pool, "W", m.getWhite(), cost);
+                        addIf(pool, "U", m.getBlue(), cost);
+                        addIf(pool, "B", m.getBlack(), cost);
+                        addIf(pool, "R", m.getRed(), cost);
+                        addIf(pool, "G", m.getGreen(), cost);
+                        addIf(pool, "C", m.getColorless(), cost);
                     }
                 }
                 p.add("payable", payable);
                 p.add("pool", pool);
                 open = new Open(id, kind, p, ep);
+                for (com.google.gson.JsonElement e : payable) {
+                    open.offered.add(e.getAsString());
+                }
             }
             case GAME_GET_AMOUNT -> {
                 kind = "number";
@@ -385,6 +408,15 @@ public final class Prompts {
                     MultiAmountMessage m = amounts.get(i);
                     UUID object = Texts.objectId(m.message);
                     String key = object == null ? "#" + i : t.protocolId(object);
+                    if (object == null) {
+                        // A player is named by name only ("ana_x1, life: 39").
+                        String plain = Texts.plain(m.message);
+                        for (Table.SeatMeta seat : t.seats()) {
+                            if (plain.startsWith(seat.xmageName + ",") || plain.equals(seat.xmageName)) {
+                                key = seat.id;
+                            }
+                        }
+                    }
                     if (seen.merge(key, 1, Integer::sum) > 1) {
                         key = "#" + i;
                     }
@@ -434,6 +466,26 @@ public final class Prompts {
         return o;
     }
 
+    /**
+     * XMage lists the creatures that can still be declared. An answer is the whole declaration,
+     * so the viewer's creatures that are already attacking (or blocking) belong on offer too.
+     */
+    private static List<UUID> withDeclared(List<UUID> possible, GameView gv, SeatMeta me, boolean attackers) {
+        List<UUID> out = new ArrayList<>(possible);
+        if (gv == null || me == null || me.playerId == null) {
+            return out;
+        }
+        Set<UUID> mine = myPermanents(gv, me.playerId);
+        for (CombatGroupView g : gv.getCombat()) {
+            for (UUID id : (attackers ? g.getAttackers() : g.getBlockers()).keySet()) {
+                if (mine.contains(id) && !out.contains(id)) {
+                    out.add(id);
+                }
+            }
+        }
+        return out;
+    }
+
     private static JsonArray ids(Table t, Collection<UUID> ids) {
         JsonArray a = new JsonArray();
         for (UUID id : ids) {
@@ -442,10 +494,113 @@ public final class Prompts {
         return a;
     }
 
-    private static void addIf(JsonArray pool, String letter, int amount) {
-        if (amount > 0) {
+    private static void addIf(JsonArray pool, String letter, int amount, String cost) {
+        if (amount > 0 && Texts.poolCanPay(cost, letter)) {
             pool.add(letter);
         }
+    }
+
+    /**
+     * {min, max} of a pick from XMage's counter ("selected x of y, min z"; no "of y" means any
+     * number), what is still to choose. Without a counter the engine asks for one at a time.
+     */
+    static int[] pickLimits(int[] counter, boolean required, int offered) {
+        int max = 1;
+        int min = required ? 1 : 0;
+        if (counter != null) {
+            int selected = counter[0];
+            if (counter[1] < 0) {
+                max = offered;                                  // any number
+            } else if (counter[1] > selected) {
+                max = counter[1] - selected;
+            }
+            if (counter[2] >= 0) {
+                min = Math.max(0, counter[2] - selected);
+            }
+        }
+        max = Math.max(1, Math.min(max, Math.max(1, offered)));
+        min = Math.min(min, max);
+        return new int[]{min, max};
+    }
+
+    /**
+     * The prompt's source as an id the viewer has in the state: the object itself when visible,
+     * the spell or ability on the stack when the id is the card behind it, else null.
+     */
+    static String sourceInState(Table t, GameView gv, UUID source) {
+        if (source == null || gv == null) {
+            return null;
+        }
+        if (StateMapper.visibleIds(gv).contains(source)) {
+            return source.toString();
+        }
+        for (CardView c : gv.getStack().values()) {
+            if (source.equals(t.knowledge.cardOfSpell(c.getId()))) {
+                return c.getId().toString();
+            }
+            if (c instanceof mage.view.StackAbilityView sa && sa.getSourceCard() != null
+                    && source.equals(sa.getSourceCard().getId())) {
+                return c.getId().toString();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * What tells one engine question from another: asked again unchanged after an answer, the
+     * engine did not take the answer (or nothing came of it).
+     */
+    public static String signature(EnginePrompt ep) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(ep.method()).append('|').append(ep.text()).append('|').append(ep.chosenCount()).append('|');
+        sb.append(sorted(ep.candidates())).append('|');
+        if (ep.method() == ClientCallbackMethod.GAME_SELECT) {
+            sb.append(sorted(ep.optionIds("possibleAttackers"))).append(sorted(ep.optionIds("possibleBlockers"))).append('|');
+            sb.append(viewDigest(ep.view()));
+        }
+        if (ep.abilities() != null) {
+            sb.append(sorted(ep.abilities().keySet()));
+        }
+        if (ep.choice() != null) {
+            sb.append(ep.choice().isKeyChoice() ? ep.choice().getKeyChoices().keySet() : ep.choice().getChoices());
+        }
+        if (ep.method() == ClientCallbackMethod.GAME_PLAY_MANA || ep.method() == ClientCallbackMethod.GAME_PLAY_XMANA) {
+            GameView gv = ep.view();
+            if (gv != null && gv.getMyPlayer() != null) {
+                ManaPoolView m = gv.getMyPlayer().getManaPool();
+                sb.append(m.getWhite()).append(m.getBlue()).append(m.getBlack()).append(m.getRed()).append(m.getGreen()).append(m.getColorless());
+            }
+        }
+        return sb.toString();
+    }
+
+    private static List<String> sorted(Collection<UUID> ids) {
+        List<String> out = new ArrayList<>();
+        ids.forEach(i -> out.add(i.toString()));
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    /** A cheap picture of the table from one view: equal after an action means nothing visible happened. */
+    private static String viewDigest(GameView gv) {
+        if (gv == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(gv.getTurn()).append(gv.getStep()).append(sorted(gv.getStack().keySet())).append(sorted(gv.getMyHand().keySet()));
+        for (PlayerView p : gv.getPlayers()) {
+            ManaPoolView m = p.getManaPool();
+            int tapped = 0;
+            for (PermanentView perm : p.getBattlefield().values()) {
+                if (perm.isTapped()) {
+                    tapped++;
+                }
+            }
+            sb.append('/').append(p.getLife()).append(',').append(p.getBattlefield().size()).append(',').append(tapped)
+                    .append(',').append(p.getGraveyard().size()).append(',').append(p.getHandCount()).append(',').append(p.getLibraryCount())
+                    .append(',').append(m.getWhite()).append(m.getBlue()).append(m.getBlack()).append(m.getRed()).append(m.getGreen()).append(m.getColorless());
+        }
+        return sb.toString();
     }
 
     /**
@@ -498,6 +653,47 @@ public final class Prompts {
     static boolean canMakeMana(GameView gv, UUID id) {
         mage.players.PlayableObjectStats stats = gv.getCanPlayObjects().getStats(id);
         return stats != null && stats.getPlayableAbilityNames().stream().anyMatch(Texts::isManaAbility);
+    }
+
+    /** A mana source with at least one ability whose mana can go to this cost. */
+    static boolean canPayFor(GameView gv, UUID id, String cost) {
+        mage.players.PlayableObjectStats stats = gv.getCanPlayObjects().getStats(id);
+        return stats != null && stats.getPlayableAbilityNames().stream()
+                .anyMatch(n -> Texts.isManaAbility(n) && Texts.manaAbilityCanPay(n, cost));
+    }
+
+    /**
+     * How many ways a source can make mana, for paying automatically with the least flexible
+     * source first: one per mana ability, more for each colour it names, most for "any".
+     */
+    static int manaFlexibility(GameView gv, UUID id) {
+        mage.players.PlayableObjectStats stats = gv.getCanPlayObjects() == null ? null : gv.getCanPlayObjects().getStats(id);
+        if (stats == null) {
+            return 1000;
+        }
+        Set<Character> colours = new java.util.HashSet<>();
+        int score = 0;
+        for (String name : stats.getPlayableAbilityNames()) {
+            if (!Texts.isManaAbility(name)) {
+                continue;
+            }
+            score += 1;
+            String text = Texts.plain(name);
+            int colon = text.indexOf(':');
+            if (colon > 0 && text.substring(0, colon).matches(".*\\{[0-9WUBRGCX]+}.*")) {
+                score += 50;        // it costs mana to use (a Signet): after everything that is free
+            }
+            int add = text.toLowerCase(java.util.Locale.ROOT).indexOf("add");
+            String made = add < 0 ? text : text.substring(add);
+            if (made.toLowerCase(java.util.Locale.ROOT).contains("any")) {
+                score += 10;
+            }
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{([WUBRGC])}").matcher(made);
+            while (m.find()) {
+                colours.add(m.group(1).charAt(0));
+            }
+        }
+        return score + colours.size();
     }
 
     public static JsonObject nullPrompt() {

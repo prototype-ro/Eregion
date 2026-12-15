@@ -1,6 +1,7 @@
 package io.eregion.play.bridge;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import io.eregion.play.bridge.Table.SeatMeta;
@@ -17,6 +18,7 @@ import mage.view.PermanentView;
 import mage.view.PlayerView;
 import mage.view.StackAbilityView;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -44,17 +46,28 @@ public final class StateMapper {
                 if (!perm.isToken()) {
                     String owner = t.seatOfName(perm.getNameOwner());
                     String controller = t.seatOfName(perm.getNameController());
-                    k.card(perm.getId(), visibleName(perm), owner != null ? owner : seat, controller != null ? controller : seat, false);
+                    k.card(perm.getId(), knownName(perm), owner != null ? owner : seat, controller != null ? controller : seat, false);
                 }
                 if (k.isCommander(perm.getId())) {
                     learnCommanderDamage(t, perm.getId(), perm.getRules());
                 }
             }
             for (CardView c : p.getGraveyard().values()) {
-                k.card(c.getId(), c.getName(), seat, null, false);
+                k.card(c.getId(), knownName(c), seat, null, false);
             }
             for (CardView c : p.getExile().values()) {
-                k.card(c.getId(), c.getName(), seat, null, false);
+                // XMage lists a card under the player who holds it in exile, who is not always its
+                // owner (a card exiled from another player's library to be played). A known owner
+                // stays; an unknown one is read from the decks.
+                String owner = k.ownerOf(c.getId());
+                if (owner == null) {
+                    owner = seat;
+                    if (!c.isFaceDown() && c.getName() != null && !t.images.seatHasName(seat, c.getName())) {
+                        String only = t.onlySeatWithCard(c.getName());
+                        owner = only != null ? only : seat;
+                    }
+                }
+                k.card(c.getId(), knownName(c), owner, null, false);
             }
             for (CommandObjectView co : p.getCommandObjectList()) {
                 if (co instanceof CommanderView cv) {
@@ -64,10 +77,10 @@ public final class StateMapper {
             }
         }
         for (CardView c : gv.getMyHand().values()) {
-            k.card(c.getId(), c.getName(), viewer, null, false);
+            k.card(c.getId(), knownName(c), viewer, null, false);
         }
         for (CardView c : gv.getStack().values()) {
-            if (!(c instanceof StackAbilityView)) {
+            if (!(c instanceof StackAbilityView) && !c.isFaceDown()) {
                 k.spell(c.getId(), c.getName());
             }
         }
@@ -101,9 +114,12 @@ public final class StateMapper {
         addNullable(s, "activeSeat", pregame ? null : t.seatOfPlayer(gv.getActivePlayerId()));
         addNullable(s, "prioritySeat", t.seatOfName(gv.getPriorityPlayerName()));
 
+        // XMage lists the players against the turn order (seen in every recorded game: the turn
+        // passes from the last of its list to the first), so the list is sent backwards.
         JsonArray seats = new JsonArray();
-        for (PlayerView p : gv.getPlayers()) {
-            seats.add(seat(t, viewer, gv, p));
+        List<PlayerView> players = gv.getPlayers();
+        for (int i = players.size() - 1; i >= 0; i--) {
+            seats.add(seat(t, viewer, gv, players.get(i)));
         }
         s.add("seats", seats);
 
@@ -119,15 +135,19 @@ public final class StateMapper {
             for (UUID b : g.getBlockers().keySet()) {
                 blockers.add(b.toString());
             }
+            if (g.getDefenderId() == null) {
+                continue;       // what was attacked is gone (a planeswalker that died): the group is left out
+            }
             for (UUID a : g.getAttackers().keySet()) {
                 JsonObject c = new JsonObject();
                 c.addProperty("attacker", a.toString());
-                addNullable(c, "defending", g.getDefenderId() == null ? null : t.protocolId(g.getDefenderId()));
+                c.addProperty("defending", t.protocolId(g.getDefenderId()));
                 c.add("blockers", blockers.deepCopy());
                 combat.add(c);
             }
         }
         s.add("combat", combat);
+        withoutDanglingIds(s);
         return s;
     }
 
@@ -176,7 +196,8 @@ public final class StateMapper {
         mana.addProperty("C", pool.getColorless());
         s.add("manaPool", mana);
 
-        s.addProperty("handCount", p.getHandCount());
+        // A player who left the game has no cards in it; XMage keeps the old count.
+        s.addProperty("handCount", p.hasLeft() ? 0 : p.getHandCount());
         s.addProperty("libraryCount", p.getLibraryCount());
         addNullable(s, "sleeve", meta == null ? null : meta.sleeve);
         addNullable(s, "playmat", meta == null ? null : meta.playmat);
@@ -231,8 +252,61 @@ public final class StateMapper {
         return o;
     }
 
+    /**
+     * An id in attachedTo or targets always names a seat or an object of the same state.
+     * XMage can name something the viewer is not shown (an Aura in the moment its creature is
+     * between zones, a target in a hidden zone): attachedTo then becomes null and the target is
+     * left out.
+     */
+    static void withoutDanglingIds(JsonObject state) {
+        Set<String> known = new HashSet<>();
+        List<JsonObject> objects = new ArrayList<>();
+        for (JsonElement seat : state.getAsJsonArray("seats")) {
+            JsonObject s = seat.getAsJsonObject();
+            known.add(s.get("id").getAsString());
+            for (String zone : new String[]{"hand", "battlefield", "graveyard", "exile", "command"}) {
+                if (s.has(zone) && s.get(zone).isJsonArray()) {
+                    s.getAsJsonArray(zone).forEach(o -> objects.add(o.getAsJsonObject()));
+                }
+            }
+        }
+        state.getAsJsonArray("stack").forEach(o -> objects.add(o.getAsJsonObject()));
+        for (JsonObject o : objects) {
+            known.add(o.get("id").getAsString());
+        }
+        for (JsonObject o : objects) {
+            if (o.has("attachedTo") && !o.get("attachedTo").isJsonNull() && !known.contains(o.get("attachedTo").getAsString())) {
+                o.add("attachedTo", JsonNull.INSTANCE);
+            }
+            if (o.has("targets") && o.get("targets").isJsonArray()) {
+                JsonArray targets = o.getAsJsonArray("targets");
+                for (int i = targets.size() - 1; i >= 0; i--) {
+                    if (!known.contains(targets.get(i).getAsString())) {
+                        targets.remove(i);
+                    }
+                }
+            }
+        }
+    }
+
     private static String visibleName(CardView c) {
         return c.getName() == null ? "" : c.getName();
+    }
+
+    /** The card's own name, or null while it is face down (XMage then names it "Morph", "Foretell: X"...). */
+    private static String knownName(CardView c) {
+        return c.isFaceDown() ? null : c.getName();
+    }
+
+    /**
+     * Whether a face-down object is hidden from the viewer. XMage decides who may look and
+     * shows it in the name: "Morph" or "Foretell" to those who may not, "Morph: Gathan Raiders"
+     * to those who may (and to everyone once the game has ended). A hidden object is sent with
+     * no name, no text and no image; the image matters most, because the bridge knows the card
+     * behind every id from its owner's view.
+     */
+    static boolean hiddenFrom(CardView c) {
+        return c.isFaceDown() && !visibleName(c).contains(": ");
     }
 
     // ------------------------------------------------------------------ objects
@@ -241,10 +315,11 @@ public final class StateMapper {
     public static JsonObject card(Table t, String viewer, GameView gv, CardView c, String kind, String owner, String controller) {
         String known = t.knowledge.ownerOf(c.getId());
         String ownerSeat = known != null ? known : owner;
-        JsonObject image = ownerSeat == null || c.isToken() ? null
-                : t.images.imageFor(ownerSeat, c.getId().toString(), c.getName(), c.getExpansionSetCode(), c.getCardNumber());
+        boolean hidden = hiddenFrom(c);
+        JsonObject image = hidden || ownerSeat == null || c.isToken() ? null
+                : t.images.imageFor(ownerSeat, c.getId().toString(), realName(t, c), c.getExpansionSetCode(), c.getCardNumber());
         return object(t, viewer, gv, c, kind, ownerSeat, controller != null ? controller : ownerSeat, image,
-                t.knowledge.isCommander(c.getId()), false);
+                !hidden && t.knowledge.isCommander(c.getId()), hidden);
     }
 
     /** A card the engine shows in a prompt (library search, revealed cards); the owner is worked out from what is known. */
@@ -252,6 +327,23 @@ public final class StateMapper {
         String owner = t.knowledge.ownerOf(c.getId());
         if (owner == null) {
             owner = t.images.seatHasName(viewer, c.getName()) ? viewer : t.onlySeatWithCard(c.getName());
+        }
+        if (c instanceof mage.view.AbilityView av) {
+            // A triggered ability to order: named after its source and drawn with the source's image.
+            CardView src = av.getSourceCard();
+            UUID srcId = src == null ? null : src.getId();
+            String srcOwner = srcId == null ? null : t.knowledge.ownerOf(srcId);
+            String controller = srcId == null ? null : t.knowledge.controllerOf(srcId);
+            if (controller == null) {
+                controller = viewer;
+            }
+            JsonObject image = srcOwner == null || src.isToken() ? null
+                    : t.images.imageFor(srcOwner, srcId.toString(), src.getName(), src.getExpansionSetCode(), src.getCardNumber());
+            JsonObject o = object(t, viewer, gv, c, "ability", srcOwner != null ? srcOwner : controller, controller, image, false, false);
+            if (src != null && src.getName() != null && !src.getName().isEmpty()) {
+                o.addProperty("name", src.getName());
+            }
+            return o;
         }
         boolean ability = c.isAbility();
         if (ability || owner == null) {
@@ -270,7 +362,7 @@ public final class StateMapper {
         if (owner == null) {
             owner = controller;
         }
-        boolean hidden = p.isFaceDown() && !controller.equals(viewer);
+        boolean hidden = p.isFaceDown() && (!controller.equals(viewer) || hiddenFrom(p));
         JsonObject image = null;
         if (!hidden) {
             if (p.isToken()) {
@@ -278,11 +370,11 @@ public final class StateMapper {
             } else if (p.isCopy()) {
                 image = t.images.peek(owner, p.getName(), p.getExpansionSetCode(), p.getCardNumber());
             } else {
-                image = t.images.imageFor(owner, p.getId().toString(), p.getName(), p.getExpansionSetCode(), p.getCardNumber());
+                image = t.images.imageFor(owner, p.getId().toString(), realName(t, p), p.getExpansionSetCode(), p.getCardNumber());
             }
         }
         JsonObject o = object(t, viewer, gv, p, p.isToken() ? "token" : "card", owner, controller, image,
-                t.knowledge.isCommander(p.getId()), hidden);
+                !hidden && t.knowledge.isCommander(p.getId()), hidden);
         o.addProperty("tapped", p.isTapped());
         o.addProperty("summoningSick", p.hasSummoningSickness());
         o.addProperty("damage", p.getDamage());
@@ -318,6 +410,11 @@ public final class StateMapper {
             cardId = c.getId();
         }
         String owner = cardId == null ? null : k.ownerOf(cardId);
+        if (c.isFaceDown()) {
+            // A spell cast face down: whose it is stays public, what it is does not.
+            String seat = owner != null ? owner : fallbackSeat(t, gv);
+            return object(t, viewer, gv, c, "spell", seat, seat, null, false, hiddenFrom(c));
+        }
         JsonObject image;
         if (owner != null) {
             image = t.images.imageFor(owner, cardId.toString(), c.getName(), c.getExpansionSetCode(), c.getCardNumber());
@@ -348,7 +445,7 @@ public final class StateMapper {
         o.addProperty("name", hidden ? "" : visibleName(c));
         o.addProperty("faceDown", c.isFaceDown());
         o.addProperty("kind", kind);
-        o.addProperty("typeLine", hidden ? "" : nullToEmpty(c.getTypeText()));
+        o.addProperty("typeLine", hidden ? "" : Texts.clean(nullToEmpty(c.getTypeText())));
         o.addProperty("manaCost", hidden ? "" : nullToEmpty(c.getManaCostStr()));
         o.addProperty("rulesText", hidden ? "" : rules(t, c.getRules()));
         boolean pt = !hidden && (c.isCreature() || c.showPT());
@@ -373,6 +470,20 @@ public final class StateMapper {
         o.add("image", hidden || image == null ? JsonNull.INSTANCE : image);
         o.addProperty("canAct", gv.getCanPlayObjects() != null && gv.getCanPlayObjects().containsObject(c.getId()));
         return o;
+    }
+
+    /** The name to look an image up by: the card's own name when XMage shows a face-down card as "Morph: Name". */
+    private static String realName(Table t, CardView c) {
+        if (!c.isFaceDown()) {
+            return c.getName();
+        }
+        String known = t.knowledge.nameOf(c.getId());
+        if (known != null && !known.isEmpty()) {
+            return known;
+        }
+        String shown = visibleName(c);
+        int colon = shown.indexOf(": ");
+        return colon < 0 ? shown : shown.substring(colon + 2);
     }
 
     private static JsonObject commandObject(CommandObjectView co, String seat, GameView gv) {

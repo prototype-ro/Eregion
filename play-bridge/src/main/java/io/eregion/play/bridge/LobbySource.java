@@ -33,6 +33,13 @@ public interface LobbySource {
 
     void finished(String code, List<Integer> winnerSeats) throws IOException;
 
+    /** The API answered and said no (a 4xx): trying again will not help. */
+    final class Refused extends IOException {
+        public Refused(String message) {
+            super(message);
+        }
+    }
+
     // ------------------------------------------------------------------ the Eregion API
 
     final class Http implements LobbySource {
@@ -75,8 +82,12 @@ public interface LobbySource {
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
             HttpResponse<String> res = send(req);
-            if (res.statusCode() / 100 != 2) {
-                throw new IOException("The Eregion API answered " + res.statusCode() + " to the result of lobby " + code);
+            int status = res.statusCode();
+            if (status / 100 == 4 && status != 408 && status != 429) {
+                throw new Refused("The Eregion API answered " + status + " to the result of lobby " + code);
+            }
+            if (status / 100 != 2) {
+                throw new IOException("The Eregion API answered " + status + " to the result of lobby " + code);
             }
         }
 

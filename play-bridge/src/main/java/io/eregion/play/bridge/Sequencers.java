@@ -219,6 +219,16 @@ public final class Sequencers {
                         return Result.refused(abort);
                     }
                     if (current != null && !blocksWanted(ask, current)) {
+                        if (ask.blocks().containsKey(current)) {
+                            // XMage did not ask which attacker: this creature could block only one of
+                            // them and XMage put it there. That is not what was answered, so the block
+                            // is taken back before the answer is refused.
+                            abort = "That creature cannot block that attacker.";
+                            UUID wrong = current;
+                            current = null;
+                            e.uuid(wrong);
+                            return Result.WAIT;
+                        }
                         return Result.refused("The engine did not accept that block.");
                     }
                     return advance(ask, e);
@@ -264,11 +274,13 @@ public final class Sequencers {
         private final List<UUID> ids;
         private final boolean declineRest;
         private int sent;
+        private int chosenWhenSent;
         private String question;
 
         /**
-         * @param declineRest the player was offered more picks than the answer holds, so when the
-         *                    engine asks for another optional one the answer is "done"
+         * @param declineRest when the engine asks for another optional pick after the whole answer
+         *                    was sent, answer "done" (the room always asks for this: an answer is the
+         *                    whole pick)
          */
         public Pick(List<UUID> ids, boolean declineRest) {
             this.ids = List.copyOf(ids);
@@ -277,6 +289,9 @@ public final class Sequencers {
 
         @Override
         public Result start(Ask ask, Engine e) {
+            if (!isPick(ask.kind())) {
+                return Result.PRESENT;
+            }
             question = Texts.withoutCounter(ask.text());
             if (ids.isEmpty()) {
                 if (ask.required() && ask.chosen() == 0) {
@@ -290,10 +305,13 @@ public final class Sequencers {
 
         @Override
         public Result next(Ask ask, Engine e) {
-            boolean sameQuestion = ask.kind() == Kind.TARGET && ask.chosen() > 0
+            boolean sameQuestion = isPick(ask.kind()) && ask.chosen() > 0
                     && Texts.withoutCounter(ask.text()).equals(question);
             if (!sameQuestion) {
-                return Result.PRESENT;
+                return Result.PRESENT;      // another question (or the first pick was not taken: the room notices that)
+            }
+            if (ask.chosen() <= chosenWhenSent) {
+                return Result.refused("That cannot be chosen here.");     // the count did not go up: not taken
             }
             if (sent < ids.size()) {
                 return send(ask, e);
@@ -307,12 +325,17 @@ public final class Sequencers {
 
         private Result send(Ask ask, Engine e) {
             UUID id = ids.get(sent);
-            if (!ask.candidates().isEmpty() && !ask.candidates().contains(id)) {
-                return Result.refused("That cannot be chosen here.");
+            if (!ask.candidates().contains(id)) {
+                return Result.refused("That cannot be chosen here.");    // only what the engine offers is sent to it
             }
             sent++;
+            chosenWhenSent = ask.chosen();
             e.uuid(id);
             return Result.WAIT;
+        }
+
+        private static boolean isPick(Kind kind) {
+            return kind == Kind.TARGET || kind == Kind.ATTACK_TARGET || kind == Kind.BLOCK_TARGET;
         }
     }
 
@@ -329,6 +352,9 @@ public final class Sequencers {
 
         @Override
         public Result start(Ask ask, Engine e) {
+            if (ask.kind() != Kind.TRIGGER_ORDER) {
+                return Result.PRESENT;
+            }
             if (ids.isEmpty()) {
                 return Result.refused("An order is needed here.");
             }

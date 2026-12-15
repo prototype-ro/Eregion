@@ -82,6 +82,10 @@ ignored by git.
 | `BRIDGE_ALLOWED_ORIGIN` | empty | Comma-separated page origins allowed to connect; empty allows any. |
 | `BRIDGE_IDLE_MINUTES` | `30` | A table with no player message for this long is closed. |
 | `BRIDGE_STOP_AT_OPPONENT_END_STEP` | `false` | Also ask each player at the end step of other players' turns. |
+| `BRIDGE_BIND` | `0.0.0.0` (`127.0.0.1` with `--dev`) | Address to listen on. Dev mode refuses to start on anything but loopback. |
+| `BRIDGE_ABSENT_PASS_SECONDS` | `30` | A seat with no browser attached passes priority by itself after this long. |
+| `BRIDGE_ABSENT_CONCEDE_SECONDS` | `300` | A seat with no browser attached concedes after this long. |
+| `BRIDGE_RESULT_RETRY_MINUTES` | `10` | How long the result of a game is posted again to the backend when the post fails. |
 | `BRIDGE_DEV` | `false` | Same as starting with `--dev`. |
 | `BRIDGE_DEV_DECKS` | `dev-decks` | Folder with dev-mode lobby and deck files. |
 

@@ -15,9 +15,19 @@ public record Config(
         Path devDecks,
         int idleMinutes,
         boolean stopAtOpponentEndStep,
-        String allowedOrigin) {
+        String allowedOrigin,
+        String bindHost,
+        int absentPassSeconds,
+        int absentConcedeSeconds,
+        int resultRetryMinutes) {
+
+    /** True when the server listens on this machine only. */
+    public boolean loopbackOnly() {
+        return bindHost.equals("127.0.0.1") || bindHost.equals("localhost") || bindHost.equals("::1");
+    }
 
     public static Config fromEnv(Map<String, String> env, boolean devFlag) {
+        boolean dev = devFlag || "true".equalsIgnoreCase(env.get("BRIDGE_DEV"));
         return new Config(
                 intOf(env, "BRIDGE_PORT", 8787),
                 env.getOrDefault("XMAGE_HOST", "localhost"),
@@ -25,11 +35,15 @@ public record Config(
                 trimSlash(env.getOrDefault("EREGION_API_URL", "http://localhost:8080")),
                 env.getOrDefault("EREGION_PLAY_BRIDGE_SECRET", env.getOrDefault("EREGION_BRIDGE_SECRET", "")),
                 env.getOrDefault("EREGION_PLAY_TICKET_SECRET", ""),
-                devFlag || "true".equalsIgnoreCase(env.get("BRIDGE_DEV")),
+                dev,
                 Path.of(env.getOrDefault("BRIDGE_DEV_DECKS", "dev-decks")),
                 intOf(env, "BRIDGE_IDLE_MINUTES", 30),
                 "true".equalsIgnoreCase(env.get("BRIDGE_STOP_AT_OPPONENT_END_STEP")),
-                env.getOrDefault("BRIDGE_ALLOWED_ORIGIN", ""));
+                env.getOrDefault("BRIDGE_ALLOWED_ORIGIN", ""),
+                env.getOrDefault("BRIDGE_BIND", dev ? "127.0.0.1" : "0.0.0.0").trim(),
+                intOf(env, "BRIDGE_ABSENT_PASS_SECONDS", 30),
+                intOf(env, "BRIDGE_ABSENT_CONCEDE_SECONDS", 300),
+                intOf(env, "BRIDGE_RESULT_RETRY_MINUTES", 10));
     }
 
     private static int intOf(Map<String, String> env, String key, int fallback) {

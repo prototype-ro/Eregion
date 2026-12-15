@@ -3,9 +3,10 @@
 import { CaretDownIcon, CaretUpIcon, MinusIcon, PlusIcon } from "@phosphor-icons/react";
 import { ManaCost } from "@/components/Mana";
 import { t } from "@/lib/play/copy";
-import type { Answer, PassUntil, Prompt } from "@/lib/play/protocol";
+import type { Answer, GameObject, PassUntil, Prompt } from "@/lib/play/protocol";
 import { answerFor, moveInOrder, type Selection } from "@/lib/play/selection";
 import { btn, stdIcon } from "@/lib/ui";
+import { CardPicture } from "./CardPanel";
 
 interface Props {
   prompt: Prompt | null;
@@ -23,11 +24,26 @@ interface Props {
   waiting: string;
   /** How many things can be played right now, for the priority prompt. */
   playable: number;
+  /** The card a prompt is about, when there is one, shown beside its text. */
+  source?: GameObject | null;
+  /** A short word for what the source is doing, such as Spell or Trigger. */
+  sourceTag?: string | null;
+  /** An answer was sent and the next prompt has not arrived yet: the bar stays in place, inert. */
+  busy?: boolean;
+  /** The solid pass button's wording for this question and phase. */
+  passLabel?: string;
+  /** Pause auto pass rather than let it pass for the player. Absent when auto pass is already off. */
+  onHold?: (() => void) | null;
 }
 
 /** The long passes, in the order they are offered. Short enough for a row on a phone. */
-const PASS_LABELS: Record<PassUntil, string> = { nextStep: "Next step", stackEmpty: "Stack empty", endOfTurn: "End of turn", myTurn: "My turn" };
-const PASS_ORDER: PassUntil[] = ["nextStep", "stackEmpty", "endOfTurn", "myTurn"];
+const PASS_LABELS: Record<PassUntil, string> = {
+  nextStep: "Next step",
+  stackEmpty: t("prompt.priority.passUntilStackEmpty"),
+  endOfTurn: t("prompt.priority.passToEndOfTurn"),
+  myTurn: t("prompt.priority.passToMyTurn"),
+};
+const PASS_ORDER: PassUntil[] = ["stackEmpty", "endOfTurn", "myTurn"];
 
 const chip = (on: boolean) =>
   `${btn.secondary} ${on ? "!border-ink !bg-[color-mix(in_srgb,var(--accent)_70%,var(--bg))] !text-on-accent" : ""}`;
@@ -52,7 +68,7 @@ function Stepper({ value, min, max, onChange, label }: { value: number; min: num
  * The one place a prompt is answered from. Cards are chosen on the table; everything else (and every confirm) is a
  * button here, large enough for a thumb. Passing priority is always the solid button on the right.
  */
-export function PromptBar({ prompt, selection, change, answer, cancel, label, offTable, pick, error, waiting, playable }: Props) {
+export function PromptBar({ prompt, selection, change, answer, cancel, label, offTable, pick, error, waiting, playable, source, sourceTag, busy, passLabel, onHold }: Props) {
   const ready = prompt ? answerFor(prompt, selection) : null;
   const confirm = (text: string) => (
     <button type="button" className={btn.primary} disabled={!ready} onClick={() => ready && answer(ready)}>
@@ -75,12 +91,19 @@ export function PromptBar({ prompt, selection, change, answer, cancel, label, of
       case "priority":
         hint = playable > 0 ? `${playable} you can play are lit on the table.` : "Nothing to play right now.";
         actions = (
-          <button type="button" className={btn.primary} onClick={() => answer({ kind: "pass" })}>
-            {t("prompt.priority.pass")}
-          </button>
+          <>
+            {onHold && (
+              <button type="button" className={btn.secondary} onClick={onHold}>
+                {t("prompt.priority.holdPriority")}
+              </button>
+            )}
+            <button type="button" className={btn.primary} onClick={() => answer({ kind: "pass" })}>
+              {passLabel ?? t("prompt.priority.pass")}
+            </button>
+          </>
         );
         // The engine asks for priority very often: the long passes sit right under Pass, one tap each.
-        if (prompt.passUntil.length > 0) {
+        if (PASS_ORDER.some((until) => prompt.passUntil.includes(until))) {
           body = (
             <div className="-mx-1 flex flex-nowrap items-center gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap [&>*]:flex-none" role="group" aria-label="Pass until">
               <span className="text-[12px] text-muted max-sm:hidden">Pass until</span>
@@ -303,7 +326,18 @@ export function PromptBar({ prompt, selection, change, answer, cancel, label, of
   }
 
   return (
-    <section className="play-panel flex max-h-full flex-col gap-2.5 px-4 py-3" aria-label="Your move" aria-live="polite">
+    <section className={`play-panel flex min-h-[84px] max-h-full flex-col gap-2.5 px-4 py-3 ${busy ? "pointer-events-none opacity-55" : ""}`} aria-label="Your move" aria-live="polite" aria-busy={busy || undefined}>
+      {source && (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="w-11 flex-none overflow-hidden rounded-md border border-line bg-surface-2">
+            {source.image ? <CardPicture url={source.image.normal} alt="" /> : <span className="block aspect-[5/7] w-full" />}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-[14px] leading-tight font-semibold">{source.name || t("badge.faceDown")}</p>
+            <p className="truncate font-mono text-[10px] tracking-[0.12em] text-muted uppercase">{sourceTag || source.typeLine}</p>
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         <div className="min-w-[7.5rem] flex-1">
           <p className={`text-[14px] leading-snug ${prompt ? "font-semibold" : "text-muted"}`}>{prompt ? prompt.text : waiting}</p>

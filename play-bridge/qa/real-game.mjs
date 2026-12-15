@@ -5,6 +5,7 @@ import { API, CHECK, call, createDeck, findObj, lobbyFor, loadCards, objectsOf, 
 
 const [cardsPath, turnsArg, ...tsvs] = process.argv.slice(2);
 const TURNS = Number(turnsArg);
+const FORMAT = process.env.QA_FORMAT || "commander";
 const cards = loadCards(cardsPath);
 const N = tsvs.length;
 const NAMES = ["Elrond", "Galadriel", "Celeborn", "Arwen", "Glorfindel", "Cirdan", "Erestor", "Lindir"];
@@ -18,11 +19,11 @@ const decks = [];
 for (let i = 0; i < N; i++) {
   const lines = tsvDeck(tsvs[i]);
   const total = lines.reduce((a, l) => a + l.qty, 0);
-  decks.push(await createDeck(users[i], cards, "Real deck " + i, lines));
+  decks.push(await createDeck(users[i], cards, "Real deck " + i, lines, FORMAT));
   say("setup", `${users[i].name}: deck ${tsvs[i].split("/").pop().slice(0, 8)} with ${total} cards, commander ${lines.filter((l) => l.board === "commander").map((l) => l.name)}`);
 }
-const { code, seatOf } = await lobbyFor(users, decks);
-say("setup", `lobby ${code} started with ${N} seats; seats ${JSON.stringify(Object.fromEntries(users.map((u) => [u.name, seatOf[u.id]])))}`);
+const { code, seatOf } = await lobbyFor(users, decks, { format: FORMAT });
+say("setup", `lobby ${code} (${FORMAT}) started with ${N} seats; seats ${JSON.stringify(Object.fromEntries(users.map((u) => [u.name, seatOf[u.id]])))}`);
 
 const players = users.map((u) => new Player(u, code, { delay: 20, verbose: true }));
 for (const p of players) {

@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { t } from "@/lib/play/copy";
 import { indexState, seatChanges } from "@/lib/play/diff";
 import { handHeight, NARROW_BELOW } from "@/lib/play/layout";
-import type { Answer, EngineAdapter, GameObject, ObjectId, TableState } from "@/lib/play/protocol";
+import { AUTO_PASS_KEY, STOPS_KEY, loadAutoPass, loadStops, playableCount, shouldAutoPass, stepKey, storeAutoPass, storeStops, type StepKey } from "@/lib/play/priority";
+import type { Answer, EngineAdapter, GameObject, ObjectId, Prompt, TableState } from "@/lib/play/protocol";
 import { keepSelection, startSelection, togglePick, type Selection } from "@/lib/play/selection";
 import { initialSession, sessionReducer } from "@/lib/play/session";
 import type { ZoneKey } from "@/lib/play/tableWorld";
@@ -101,6 +102,48 @@ export default function Table({ createAdapter, exitHref, lookPanel }: { createAd
       }
       return !on;
     });
+  // Priority passes itself when nothing can be played; the choice and the steps it must stop at are kept on this device.
+  const [autoPass, setAutoPass] = useState(true);
+  const [stops, setStops] = useState<StepKey[]>([]);
+  useEffect(() => {
+    try {
+      setAutoPass(loadAutoPass(window.localStorage.getItem(AUTO_PASS_KEY)));
+      setStops(loadStops(window.localStorage.getItem(STOPS_KEY)));
+    } catch {
+      // No storage: the defaults last for this visit.
+    }
+  }, []);
+  const toggleAutoPass = () =>
+    setAutoPass((on) => {
+      const next = !on;
+      try {
+        window.localStorage.setItem(AUTO_PASS_KEY, storeAutoPass(next));
+      } catch {
+        // As above.
+      }
+      return next;
+    });
+  const holdPriority = useCallback(() => {
+    setAutoPass(false);
+    try {
+      window.localStorage.setItem(AUTO_PASS_KEY, storeAutoPass(false));
+    } catch {
+      // As above.
+    }
+  }, []);
+  const toggleStop = (step: StepKey) =>
+    setStops((current) => {
+      const next = current.includes(step) ? current.filter((key) => key !== step) : [...current, step];
+      try {
+        window.localStorage.setItem(STOPS_KEY, storeStops(next));
+      } catch {
+        // As above.
+      }
+      return next;
+    });
+  /** The prompt that was just answered, kept in place, inert, while the next one is on its way. */
+  const [pendingPrompt, setPendingPrompt] = useState<Prompt | null>(null);
+  const lastAutoPass = useRef<string | null>(null);
   /** What was chosen for the last answer sent, in case the engine refuses it and asks again. */
   const [carried, setCarried] = useState<{ id: string; kind: string; selection: Selection } | null>(null);
   const [flashes, setFlashes] = useState<Record<string, LifeFlash>>({});
@@ -139,6 +182,11 @@ export default function Table({ createAdapter, exitHref, lookPanel }: { createAd
   const change = useCallback((patch: Partial<Selection>) => setStored((current) => ({ ...(current.promptId === (prompt?.id ?? null) ? current : fresh), ...patch })), [prompt, fresh]);
 
   const index = useMemo(() => (state ? indexState(state) : new Map()), [state]);
+  const playable = prompt?.kind === "priority" ? [...index.values()].filter((placed) => placed.object.canAct).length : 0;
+  const meaningfulPlayable = prompt?.kind === "priority" ? playableCount(index.values()) : 0;
+  const activeStep = stepKey(state?.step ?? null, state?.phase ?? null);
+  const opponentQuiet = !!state && state.stage === "playing" && state.activeSeat !== you && state.stack.length === 0;
+  const autoPassing = shouldAutoPass({ prompt, playable: meaningfulPlayable, step: activeStep, stops, enabled: autoPass, opponentQuiet });
   const narrow = size.width < NARROW_BELOW;
   const youIndex = state ? state.seats.findIndex((seat) => seat.id === you) : -1;
   const home = state ? homeIndex(state, you) : 0;
@@ -202,21 +250,46 @@ export default function Table({ createAdapter, exitHref, lookPanel }: { createAd
   }, [session]);
 
   // ---- Answering ----
-  const send = useCallback(
-    (answer: Answer) => {
+  const submit = useCallback(
+    (answer: Answer, keepVisible: boolean) => {
       if (!prompt) return;
       // Cleared first: an adapter may answer within the call, and that next prompt must not be wiped.
       setCarried({ id: prompt.id, kind: prompt.kind, selection });
+      if (keepVisible) setPendingPrompt(prompt);
       dispatch({ type: "answered" });
       adapter.current?.send({ t: "answer", id: prompt.id, answer });
     },
     [prompt, selection],
   );
+  const send = useCallback((answer: Answer) => submit(answer, true), [submit]);
   const cancel = useCallback(() => {
     if (!prompt) return;
+    setPendingPrompt(null);
     dispatch({ type: "answered" });
     adapter.current?.send({ t: "cancel", id: prompt.id });
   }, [prompt]);
+
+  // When the player has nothing to play and the step is not a stop, pass without a click.
+  useEffect(() => {
+    if (!prompt) {
+      lastAutoPass.current = null;
+      return;
+    }
+    if (!autoPassing || lastAutoPass.current === prompt.id) return;
+    lastAutoPass.current = prompt.id;
+    submit({ kind: "pass" }, false);
+  }, [prompt, autoPassing, submit]);
+
+  // The answered prompt stays in its place, inert, for a short moment while the next one is on its way.
+  useEffect(() => {
+    if (!pendingPrompt) return;
+    if (prompt) {
+      setPendingPrompt(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setPendingPrompt(null), 600);
+    return () => window.clearTimeout(timer);
+  }, [pendingPrompt, prompt]);
 
   /** Cards the prompt brought with it, that lie in no zone on the table. */
   const shown = useMemo<GameObject[]>(() => (prompt && (prompt.kind === "pick" || prompt.kind === "order" || prompt.kind === "piles") ? prompt.shown : []), [prompt]);
@@ -451,7 +524,35 @@ export default function Table({ createAdapter, exitHref, lookPanel }: { createAd
   const turnOf = state?.seats.find((seat) => seat.id === state.activeSeat) ?? null;
   const turnLine = !state || state.stage !== "playing" || !turnOf ? null : turnOf.id === you ? t("status.yourTurn") : `${turnOf.name}'s turn`;
   const offTable = prompt?.kind === "pick" ? prompt.objects.filter((id) => !index.has(id) && !shown.some((object) => object.id === id)) : [];
-  const playable = prompt?.kind === "priority" ? [...index.values()].filter((placed) => placed.object.canAct).length : 0;
+  const visiblePrompt = autoPassing ? null : (prompt ?? pendingPrompt);
+  const promptBusy = visiblePrompt !== null && !prompt;
+  const sourceObject = useMemo(() => {
+    if (!visiblePrompt) return null;
+    if (visiblePrompt.source) {
+      const found = index.get(visiblePrompt.source)?.object ?? shown.find((object) => object.id === visiblePrompt.source);
+      if (found) return found;
+    }
+    if (visiblePrompt.kind === "priority" && state && state.stack.length > 0) return state.stack[0];
+    return null;
+  }, [visiblePrompt, index, shown, state]);
+  const sourceTag = sourceObject
+    ? sourceObject.kind === "spell"
+      ? "Spell"
+      : sourceObject.kind === "ability"
+        ? "Ability"
+        : visiblePrompt?.kind === "priority"
+          ? t("prompt.priority.title")
+          : "Trigger"
+    : null;
+  const passLabel = visiblePrompt?.kind !== "priority"
+    ? undefined
+    : state && state.stack.length > 0
+      ? t("prompt.priority.pass")
+      : state?.activeSeat === you && state?.phase === "main1"
+        ? "Pass to combat"
+        : state?.activeSeat === you && state?.phase === "main2"
+          ? "Pass to end step"
+          : t("prompt.priority.pass");
   const hoverObject = hovered ? index.get(hovered)?.object : undefined;
   const inspectObject = inspected ? (index.get(inspected)?.object ?? shown.find((object) => object.id === inspected)) : undefined;
   const zoneSeat = zone ? state?.seats.find((seat) => seat.id === zone.seat) : undefined;
@@ -520,6 +621,10 @@ export default function Table({ createAdapter, exitHref, lookPanel }: { createAd
         onMats={toggleMats}
         follow={follow}
         onFollow={toggleFollow}
+        autoPass={autoPass}
+        onAutoPass={toggleAutoPass}
+        stops={stops}
+        onStop={toggleStop}
       />
 
       {prompt && (prompt.kind === "pick" || prompt.kind === "order" || prompt.kind === "piles") && prompt.shown.length > 0 && (
@@ -531,7 +636,24 @@ export default function Table({ createAdapter, exitHref, lookPanel }: { createAd
       {/* The prompt: above the hand on a phone, in the corner beside it on a wide screen. */}
       <div className="absolute z-20" style={narrow ? { left: 6, right: 6, bottom: handBand + 4, maxHeight: "62%", display: "flex" } : { right: 14, bottom: 14, width: Math.max(300, Math.min(400, sideRoom)), maxHeight: "70%", display: "flex" }}>
         <div className="flex max-h-full w-full flex-col justify-end">
-          <PromptBar prompt={prompt} selection={selection} change={change} answer={send} cancel={cancel} label={label} offTable={offTable} pick={(id) => prompt?.kind === "pick" && change({ picks: togglePick(selection.picks, id, prompt.max) })} error={session.ready ? session.error : null} waiting={waiting} playable={playable} />
+          <PromptBar
+            prompt={visiblePrompt}
+            selection={selection}
+            change={change}
+            answer={send}
+            cancel={cancel}
+            label={label}
+            offTable={offTable}
+            pick={(id) => prompt?.kind === "pick" && change({ picks: togglePick(selection.picks, id, prompt.max) })}
+            error={session.ready ? session.error : null}
+            waiting={waiting}
+            playable={playable}
+            source={sourceObject}
+            sourceTag={sourceTag}
+            busy={promptBusy}
+            passLabel={passLabel}
+            onHold={visiblePrompt?.kind === "priority" && autoPass ? holdPriority : null}
+          />
         </div>
       </div>
 

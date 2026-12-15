@@ -3,12 +3,11 @@
 import { ArrowLeftIcon, DotsThreeIcon, ScrollIcon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { t } from "@/lib/play/copy";
-import { PHASES, type Phase, type SeatId, type TableState } from "@/lib/play/protocol";
+import { t, type CopyKey } from "@/lib/play/copy";
+import { STEP_STRIP, STOP_STEPS, stepKey, type StepKey } from "@/lib/play/priority";
+import type { SeatId, TableState } from "@/lib/play/protocol";
 import type { LogLine } from "@/lib/play/session";
 import { btn, stdIcon } from "@/lib/ui";
-
-const PHASE_NAMES: Record<Phase, string> = { beginning: "Begin", main1: "Main", combat: "Combat", main2: "Main 2", ending: "End" };
 
 interface TopBarProps {
   state: TableState | null;
@@ -29,13 +28,20 @@ interface TopBarProps {
   /** Whether the view goes by itself to where the game asks for something. */
   follow: boolean;
   onFollow: () => void;
+  /** Whether priority passes itself when the player has nothing to play. */
+  autoPass: boolean;
+  onAutoPass: () => void;
+  /** Steps where the game always waits for the player. */
+  stops: StepKey[];
+  onStop: (step: StepKey) => void;
 }
 
 /** Turn, phase and step, and the few things that are not part of a move: the log, resync, concede, leave. */
-export function TopBar({ state, narrow, exitHref, lastLog, linkNote, canConcede, onLog, onConcede, onResync, onUndo, onLook, mats, onMats, follow, onFollow }: TopBarProps) {
+export function TopBar({ state, narrow, exitHref, lastLog, linkNote, canConcede, onLog, onConcede, onResync, onUndo, onLook, mats, onMats, follow, onFollow, autoPass, onAutoPass, stops, onStop }: TopBarProps) {
   const [menu, setMenu] = useState(false);
   const [sure, setSure] = useState(false);
   const active = state?.seats.find((seat) => seat.id === state.activeSeat);
+  const currentStep = state ? stepKey(state.step, state.phase) : null;
   useEffect(() => {
     if (!menu) setSure(false);
   }, [menu]);
@@ -58,22 +64,24 @@ export function TopBar({ state, narrow, exitHref, lastLog, linkNote, canConcede,
               <span className="flex-none font-mono text-[13px] text-muted">
                 Turn <span className="text-ink">{state.turn}</span>
               </span>
-              <ol className="flex flex-none items-center gap-1" aria-label={`Phase: ${PHASE_NAMES[state.phase]}`}>
-                {PHASES.map((phase) => {
-                  const on = phase === state.phase;
+              <ol className="flex flex-none items-center gap-1" aria-label={currentStep ? `Step: ${t(`step.${currentStep}.name` as CopyKey)}` : `Step: ${state.step ?? "unknown"}`}>
+                {STEP_STRIP.map((key) => {
+                  const on = key === currentStep;
+                  const name = t(`step.${key}.name` as CopyKey);
                   return (
                     <li
-                      key={phase}
+                      key={key}
+                      title={name}
                       aria-current={on ? "step" : undefined}
                       className={`rounded-full border text-[11px] leading-none transition-colors ${on ? "border-accent-text bg-accent px-2.5 py-1.5 font-semibold text-on-accent" : narrow ? "size-2 border-line bg-[color-mix(in_srgb,var(--text)_14%,transparent)]" : "border-line px-2.5 py-1.5 text-muted"}`}
                     >
-                      {on || !narrow ? PHASE_NAMES[phase] : <span className="sr-only">{PHASE_NAMES[phase]}</span>}
+                      {on || !narrow ? t(`step.${key}.short` as CopyKey) : <span className="sr-only">{name}</span>}
                     </li>
                   );
                 })}
               </ol>
               <span className="min-w-0 truncate font-mono text-[12px] text-muted">
-                {state.step}
+                {currentStep ? t(`step.${currentStep}.name` as CopyKey) : state.step}
                 {!narrow && active ? ` · ${active.name}` : ""}
               </span>
             </>
@@ -104,6 +112,27 @@ export function TopBar({ state, narrow, exitHref, lastLog, linkNote, canConcede,
                 <button type="button" role="menuitemcheckbox" aria-checked={follow} className={`${btn.quiet} !justify-between`} onClick={onFollow}>
                   Follow the action <span className="font-mono text-[12px] text-muted">{follow ? "on" : "off"}</span>
                 </button>
+                <button type="button" role="menuitemcheckbox" aria-checked={autoPass} className={`${btn.quiet} !justify-between`} title={t("control.autoPass.hint")} onClick={onAutoPass}>
+                  {t("control.autoPass.label")} <span className="font-mono text-[12px] text-muted">{autoPass ? "on" : "off"}</span>
+                </button>
+                <div className="px-1 pt-1" role="group" aria-label={t("control.stops.label")}>
+                  <div className="flex items-baseline justify-between pb-1">
+                    <span className="text-[11px] text-muted" title={t("control.stops.hint")}>
+                      {t("control.stops.label")}
+                    </span>
+                    <span className="font-mono text-[10px] text-muted">{stops.length > 0 ? stops.length : "off"}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {STOP_STEPS.map((key) => {
+                      const on = stops.includes(key);
+                      return (
+                        <button key={key} type="button" role="menuitemcheckbox" aria-checked={on} title={t(`step.${key}.name` as CopyKey)} className={`${btn.quiet} !min-h-7 !justify-center !px-2 !text-[11px] ${on ? "!bg-[color-mix(in_srgb,var(--accent)_70%,var(--bg))] !text-on-accent" : ""}`} onClick={() => onStop(key)}>
+                          {t(`step.${key}.short` as CopyKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <Link href="/play/help" target="_blank" role="menuitem" className={`${btn.quiet} !justify-start`} onClick={() => setMenu(false)}>
                   {t("help.title")}
                 </Link>

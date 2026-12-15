@@ -238,12 +238,34 @@ class SequencersMoreTest {
     }
 
     @Test
-    void pickSendsIdWhenCandidatesAreEmpty() {
+    void pickOfAnIdTheEngineDoesNotOfferIsRefusedAndNothingIsSent() {
+        // Only what the engine offers goes to it: with no candidates named, nothing may be picked.
         Sequencers.Pick seq = new Sequencers.Pick(List.of(a1), false);
         Fake engine = new Fake();
-        assertEquals(Outcome.WAIT,
+        assertEquals(Outcome.REFUSED,
                 seq.start(target("", Set.of(), false, 0), engine).outcome());
-        assertEquals(List.of(a1), engine.sent);
+        assertTrue(engine.sent.isEmpty());
+    }
+
+    @Test
+    void pickNotTakenByTheEngineIsRefusedNotSkipped() {
+        // Two picks; the engine takes the first (count 1), not the second (count still 1 when it asks again).
+        Sequencers.Pick seq = new Sequencers.Pick(List.of(a1, a2), true);
+        Fake engine = new Fake();
+        assertEquals(Outcome.WAIT, seq.start(target("Select cards (selected 0 of 3)", Set.of(a1, a2), false, 0), engine).outcome());
+        assertEquals(Outcome.WAIT, seq.next(target("Select cards (selected 1 of 3)", Set.of(a1, a2), false, 1), engine).outcome());
+        assertEquals(List.of(a1, a2), engine.sent);
+        assertEquals(Outcome.REFUSED, seq.next(target("Select cards (selected 1 of 3)", Set.of(a1, a2), false, 1), engine).outcome());
+        assertEquals(List.of(a1, a2), engine.sent);
+    }
+
+    @Test
+    void wholePickAnsweredThenTheBridgeSaysDone() {
+        Sequencers.Pick seq = new Sequencers.Pick(List.of(a1), true);
+        Fake engine = new Fake();
+        seq.start(target("Select cards (selected 0 of 3)", Set.of(a1, a2), false, 0), engine);
+        assertEquals(Outcome.FINISHED, seq.next(target("Select cards (selected 1 of 3)", Set.of(a2), false, 1), engine).outcome());
+        assertEquals(List.of(a1, false), engine.sent);
     }
 
     @Test

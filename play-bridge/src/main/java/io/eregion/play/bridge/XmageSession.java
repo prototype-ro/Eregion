@@ -41,6 +41,7 @@ public final class XmageSession implements MageClient {
     private volatile Consumer<String> messageListener = m -> { };
     private volatile Runnable disconnectListener = () -> { };
     private UUID roomId;
+    private volatile boolean closing;
 
     public XmageSession(String userName) {
         this.userName = userName;
@@ -125,7 +126,21 @@ public final class XmageSession implements MageClient {
     }
 
     public void disconnect() {
+        closing = true;
         session.connectStop(false, false);
+    }
+
+    /**
+     * Drops the connection but leaves the user alive on the server, as a network failure would
+     * (for trying the reconnect path; the disconnect listener is told).
+     */
+    public void dropConnection() {
+        session.connectStop(false, true);
+    }
+
+    /** True once {@link #disconnect()} was called: a disconnect after that is ours. */
+    public boolean closing() {
+        return closing;
     }
 
     public String userName() {

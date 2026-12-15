@@ -1,0 +1,87 @@
+# $100  Sauron, The Dark Lord Spellslinger B2/B3 (2cdf6dee-01eb-45fe-bbba-1289091d4d0e) v2 on main, saved 2026-10-31, note: Added Golbez, Crystal Collector. Removed Sauron, the Dark Lord.
+board	qty	name	mana_cost	mv	type_line	identity	commander_legality	price_usd	tags	oracle
+commander	1	Golbez, Crystal Collector	{U}{B}	2.0	Legendary Creature — Human Wizard	UB	legal	0.43	Recursion	Whenever an artifact you control enters, surveil 1. | At the beginning of your end step, if you control four or more artifacts, return target creature card from your graveyard to your hand. Then if you control eight or more artifacts, each opponent loses life equal to that card's power.
+main	1	Arcane Denial	{1}{U}	2.0	Instant	U	legal	3.14	Card Draw,Counterspell	Counter target spell. Its controller may draw up to two cards at the beginning of the next turn's upkeep. | You draw a card at the beginning of the next turn's upkeep.
+main	1	Arcane Infusion	{U}{R}	2.0	Instant	UR	legal	0.23		Look at the top four cards of your library. You may reveal an instant or sorcery card from among them and put it into your hand. Put the rest on the bottom of your library in a random order. | Flashback {3}{U}{R} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Arcane Signet	{2}	2.0	Artifact		legal	0.38	Ramp	{T}: Add one mana of any color in your commander's color identity.
+main	1	Artful Dodge	{U}	1.0	Sorcery	U	legal	0.48		Target creature can't be blocked this turn. | Flashback {U} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Big Score	{3}{R}	4.0	Instant	R	legal	0.63	Card Draw,Ramp	As an additional cost to cast this spell, discard a card. | Draw two cards and create two Treasure tokens. (They're artifacts with "{T}, Sacrifice this token: Add one mana of any color.")
+main	1	Birthday Escape	{U}	1.0	Sorcery	U	legal	0.29	Card Draw	Draw a card. The Ring tempts you.
+main	1	Breaking of the Fellowship	{1}{R}	2.0	Sorcery	R	legal	0.16	Removal	Target creature an opponent controls deals damage equal to its power to another target creature that player controls. The Ring tempts you.
+main	1	Call of the Ring	{1}{B}	2.0	Enchantment	B	legal	2.95	Card Draw	At the beginning of your upkeep, the Ring tempts you. | Whenever you choose a creature as your Ring-bearer, you may pay 2 life. If you do, draw a card.
+main	1	Cascade Bluffs		0.0	Land	UR	legal	0.30		{T}: Add {C}. | {U/R}, {T}: Add {U}{U}, {U}{R}, or {R}{R}.
+main	1	Chandra's Ignition	{3}{R}{R}	5.0	Sorcery	R	legal	5.40	Board Wipe,Removal	Target creature you control deals damage equal to its power to each other creature and each opponent.
+main	1	Claim the Precious	{1}{B}{B}	3.0	Sorcery	B	legal	0.32	Removal	Destroy target creature. The Ring tempts you.
+main	1	Command Tower		0.0	Land		legal	0.41		{T}: Add one mana of any color in your commander's color identity.
+main	1	Countersquall	{U}{B}	2.0	Instant	UB	legal	0.78	Counterspell	Counter target noncreature spell. Its controller loses 2 life.
+main	1	Crumbling Necropolis		0.0	Land	UBR	legal	0.38		This land enters tapped. | {T}: Add {U}, {B}, or {R}.
+main	1	Dark Ritual	{B}	1.0	Instant	B	legal	9.38	Ramp	Add {B}{B}{B}.
+main	1	Darkwater Catacombs		0.0	Land	UB	legal	0.33		{1}, {T}: Add {U}{B}.
+main	1	Deep Analysis	{3}{U}	4.0	Sorcery	U	legal	0.28	Card Draw	Target player draws two cards. | Flashback—{1}{U}, Pay 3 life. (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Deranged Assistant	{1}{U}	2.0	Creature — Human Wizard	U	legal	0.25	Ramp	{T}, Mill a card: Add {C}. (Activate only as an instant. To mill a card, put the top card of your library into your graveyard.)
+main	1	Dihada's Ploy	{1}{U}{B}	3.0	Instant	UB	legal	0.20	Card Draw,Lifegain	Draw two cards, then discard a card. You gain life equal to the number of cards you've discarded this turn. | Jump-start (You may cast this card from your graveyard by discarding a card in addition to paying its other costs. Then exile this card.)
+main	1	Dimir Aqueduct		0.0	Land	UB	legal	0.36	Bounce	This land enters tapped. | When this land enters, return a land you control to its owner's hand. | {T}: Add {U}{B}.
+main	1	Dimir Signet	{2}	2.0	Artifact	UB	legal	0.38	Ramp	{1}, {T}: Add {U}{B}.
+main	1	Dragonskull Summit		0.0	Land	BR	legal	0.37		This land enters tapped unless you control a Swamp or a Mountain. | {T}: Add {B} or {R}.
+main	1	Drowned Catacomb		0.0	Land	UB	legal	0.30		This land enters tapped unless you control an Island or a Swamp. | {T}: Add {U} or {B}.
+main	1	Electric Revelation	{2}{R}	3.0	Instant	R	legal	0.34	Card Draw	As an additional cost to cast this spell, discard a card. | Draw two cards. | Flashback {3}{R} (You may cast this card from your graveyard for its flashback cost and any additional costs. Then exile it.)
+main	1	Evolving Wilds		0.0	Land		legal		Tutor	{T}, Sacrifice this land: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.
+main	1	Fact or Fiction	{3}{U}	4.0	Instant	U	legal	0.25	Mill	Reveal the top five cards of your library. An opponent separates those cards into two piles. Put one pile into your hand and the other into your graveyard.
+main	1	Faithless Looting	{R}	1.0	Sorcery	R	legal	0.44	Card Draw	Draw two cards, then discard two cards. | Flashback {2}{R} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Fellwar Stone	{2}	2.0	Artifact		legal	0.99	Ramp	{T}: Add one mana of any color that a land an opponent controls could produce.
+main	1	Ferrous Lake		0.0	Land	UR	legal	0.37		{1}, {T}: Add {U}{R}.
+main	1	Foray of Orcs	{3}{R}	4.0	Sorcery	R	legal	0.27	Removal,Tokens	Amass Orcs 2. When you do, Foray of Orcs deals X damage to target creature an opponent controls, where X is the amassed Army's power. (To amass Orcs 2, put two +1/+1 counters on an Army you control. It's also an Orc. If you don't control an Army, create a 0/0 black Orc Army creature token first.)
+main	1	Forbidden Alchemy	{2}{U}	3.0	Instant	UB	legal	0.28	Mill	Look at the top four cards of your library. Put one of them into your hand and the rest into your graveyard. | Flashback {6}{B} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Galvanic Iteration	{U}{R}	2.0	Instant	UR	legal	0.28	Copy Spell	When you next cast an instant or sorcery spell this turn, copy that spell. You may choose new targets for the copy. | Flashback {1}{U}{R} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Goblin Electromancer	{U}{R}	2.0	Creature — Goblin Wizard	UR	legal	0.29	Cost Reducer	Instant and sorcery spells you cast cost {1} less to cast.
+main	1	Gollum's Bite	{B}	1.0	Instant	B	legal	0.12	Removal	Target creature gets -2/-2 until end of turn. | {3}{B}, Exile this card from your graveyard: The Ring tempts you. Activate only as a sorcery.
+main	1	Gravitic Punch	{3}{R}	4.0	Sorcery	R	legal	0.17	Burn	Target creature you control deals damage equal to its power to target player. | Jump-start (You may cast this card from your graveyard by discarding a card in addition to paying its other costs. Then exile this card.)
+main	1	Immolating Gyre	{4}{R}{R}	6.0	Sorcery	R	legal	3.51	Board Wipe,Removal	Immolating Gyre deals X damage to each creature and planeswalker you don't control, where X is the number of instant and sorcery cards in your graveyard.
+main	1	Increasing Vengeance	{R}{R}	2.0	Instant	R	legal	1.23	Copy Spell	Copy target instant or sorcery spell you control. If this spell was cast from a graveyard, copy that spell twice instead. You may choose new targets for the copies. | Flashback {3}{R}{R} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Inherited Envelope	{3}	3.0	Artifact		legal	0.25	Ramp	When this artifact enters, the Ring tempts you. | {T}: Add one mana of any color.
+main	8	Island		0.0	Basic Land — Island	U	legal			({T}: Add {U}.)
+main	1	Izzet Boilerworks		0.0	Land	UR	legal	0.36	Bounce	This land enters tapped. | When this land enters, return a land you control to its owner's hand. | {T}: Add {U}{R}.
+main	1	Izzet Signet	{2}	2.0	Artifact	UR	legal	0.80	Ramp	{1}, {T}: Add {U}{R}.
+main	1	Kess, Dissident Mage	{1}{U}{B}{R}	4.0	Legendary Creature — Human Wizard	UBR	legal	3.68	Recursion	Flying | Once during each of your turns, you may cast an instant or sorcery spell from your graveyard. If a spell cast this way would be put into your graveyard, exile it instead.
+main	1	Lazotep Chancellor	{U}{B}	2.0	Creature — Zombie Wizard	UB	legal	0.24	Tokens	Whenever you discard a card, you may pay {1}. If you do, amass Zombies 2. (Put two +1/+1 counters on an Army you control. It's also a Zombie. If you don't control an Army, create a 0/0 black Zombie Army creature token first.)
+main	1	Maestros Theater		0.0	Land		legal	0.29	Lifegain,Tutor	When this land enters, sacrifice it. When you do, search your library for a basic Island, Swamp, or Mountain card, put it onto the battlefield tapped, then shuffle and you gain 1 life.
+main	1	Mauhúr, Uruk-hai Captain	{B}{R}	2.0	Legendary Creature — Orc Soldier	BR	legal	0.19	Counters	Menace | If one or more +1/+1 counters would be put on an Army, Goblin, or Orc you control, that many plus one +1/+1 counters are put on it instead.
+main	1	Memory Deluge	{2}{U}{U}	4.0	Instant	U	legal	0.33		Look at the top X cards of your library, where X is the amount of mana spent to cast this spell. Put two of them into your hand and the rest on the bottom of your library in a random order. | Flashback {5}{U}{U} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Millikin	{2}	2.0	Artifact Creature — Construct		legal	0.33	Ramp	{T}, Mill a card: Add {C}. (Activate only as an instant. To mill a card, put the top card of your library into your graveyard.)
+main	1	Mindsplice Apparatus	{3}{U}	4.0	Artifact	U	legal	0.83	Cost Reducer,Counters	Flash | At the beginning of your upkeep, put an oil counter on this artifact. | Instant and sorcery spells you cast cost {1} less to cast for each oil counter on this artifact.
+main	1	Mission Briefing	{U}{U}	2.0	Instant	U	legal	0.36	Recursion	Surveil 2, then choose an instant or sorcery card in your graveyard. You may cast it this turn. If that spell would be put into your graveyard, exile it instead. (To surveil 2, look at the top two cards of your library, then put any number of them into your graveyard and the rest on top of your library in any order.)
+main	1	Molten Collapse	{B}{R}	2.0	Sorcery	BR	legal	0.33	Removal	Choose one. If you descended this turn, you may choose both instead. (You descended if a permanent card was put into your graveyard from anywhere.) | • Destroy target creature or planeswalker. | • Destroy target noncreature, nonland permanent with mana value 1 or less.
+main	6	Mountain		0.0	Basic Land — Mountain	R	legal			({T}: Add {R}.)
+main	1	Mystic Retrieval	{3}{U}	4.0	Sorcery	UR	legal	0.28	Recursion	Return target instant or sorcery card from your graveyard to your hand. | Flashback {2}{R} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Mystical Teachings	{3}{U}	4.0	Instant	UB	legal	0.18	Tutor	Search your library for an instant card or a card with flash, reveal it, put it into your hand, then shuffle. | Flashback {5}{B} (You may cast this card from your graveyard for its flashback cost. Then exile it.)
+main	1	Negate	{1}{U}	2.0	Instant	U	legal	0.36	Counterspell	Counter target noncreature spell.
+main	1	Nightscape Familiar	{1}{B}	2.0	Creature — Zombie	B	legal	0.40	Cost Reducer	Blue spells and red spells you cast cost {1} less to cast. | {1}{B}: Regenerate this creature.
+main	1	Pirate's Pillage	{3}{R}	4.0	Sorcery	R	legal	1.02	Card Draw,Ramp	As an additional cost to cast this spell, discard a card. | Draw two cards and create two Treasure tokens. (They're artifacts with "{T}, Sacrifice this token: Add one mana of any color.")
+main	1	Price of Fame	{3}{B}	4.0	Instant	B	legal	0.33	Removal	This spell costs {2} less to cast if it targets a legendary creature. | Destroy target creature. | Surveil 2. (Look at the top two cards of your library, then put any number of them into your graveyard and the rest on top of your library in any order.)
+main	1	Rakdos Carnarium		0.0	Land	BR	legal	0.37	Bounce	This land enters tapped. | When this land enters, return a land you control to its owner's hand. | {T}: Add {B}{R}.
+main	1	Rakdos Signet	{2}	2.0	Artifact	BR	legal	0.37	Ramp	{1}, {T}: Add {B}{R}.
+main	1	Ranger's Firebrand	{R}	1.0	Sorcery	R	legal	0.16	Removal	Ranger's Firebrand deals 2 damage to any target. The Ring tempts you.
+main	1	Relic of Sauron	{4}	4.0	Artifact	UBR	legal	8.80	Card Draw,Ramp	{T}: Add two mana in any combination of {U}, {B}, and/or {R}. | {3}, {T}: Draw two cards, then discard a card.
+main	1	Ringsight	{1}{U}{B}	3.0	Sorcery	UB	legal	0.34	Tutor	The Ring tempts you. Search your library for a card that shares a color with a legendary creature you control, reveal it, put it into your hand, then shuffle.
+main	1	Rogue's Passage		0.0	Land		legal	0.30		{T}: Add {C}. | {4}, {T}: Target creature can't be blocked this turn.
+main	1	Saruman, the White Hand	{1}{U}{B}{R}	4.0	Legendary Creature — Avatar Wizard	UBR	legal	0.65	Protection,Tokens	Whenever you cast a noncreature spell, amass Orcs X, where X is that spell's mana value. (Put X +1/+1 counters on an Army you control. It's also an Orc. If you don't control an Army, create a 0/0 black Orc Army creature token first.) | Goblins and Orcs you control have ward {2}.
+main	1	Scroll of Isildur	{2}{U}	3.0	Enchantment — Saga	U	legal	0.42	Card Draw	(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.) | I — Gain control of up to one target artifact for as long as you control this Saga. The Ring tempts you. | II — Tap up to two target creatures. Put a stun counter on each of them. | III — Draw a card for each tapped creature target opponent controls.
+main	1	Seize the Spoils	{2}{R}	3.0	Sorcery	R	legal	0.33	Card Draw,Ramp	As an additional cost to cast this spell, discard a card. | Draw two cards and create a Treasure token. (It's an artifact with "{T}, Sacrifice this token: Add one mana of any color.")
+main	1	Shadowblood Ridge		0.0	Land	BR	legal	0.45		{1}, {T}: Add {B}{R}.
+main	1	Shivan Reef		0.0	Land	UR	legal	0.24		{T}: Add {C}. | {T}: Add {U} or {R}. This land deals 1 damage to you.
+main	1	Sol Ring	{1}	1.0	Artifact		legal	1.13	Ramp	{T}: Add {C}{C}.
+main	1	Soothing of Sméagol	{1}{U}	2.0	Instant	U	legal	0.28	Removal	Return target nontoken creature to its owner's hand. The Ring tempts you.
+main	1	Soul's Fire	{2}{R}	3.0	Instant	R	legal	0.25	Removal	Target creature you control deals damage equal to its power to any target.
+main	1	Sulfur Falls		0.0	Land	UR	legal	0.35		This land enters tapped unless you control an Island or a Mountain. | {T}: Add {U} or {R}.
+main	1	Sulfurous Springs		0.0	Land	BR	legal	0.47		{T}: Add {C}. | {T}: Add {B} or {R}. This land deals 1 damage to you.
+main	1	Summons of Saruman	{X}{U}{R}	2.0	Sorcery	UR	legal	0.38	Recursion,Tokens	Amass Orcs X. Mill X cards. You may cast an instant or sorcery spell with mana value X or less from among them without paying its mana cost. (To amass Orcs X, put X +1/+1 counters on an Army you control. It's also an Orc. If you don't control an Army, create a 0/0 black Orc Army creature token first.) | Flashback—{3}{U}{R}, Exile X cards from your graveyard.
+main	4	Swamp		0.0	Basic Land — Swamp	B	legal			({T}: Add {B}.)
+main	1	Talisman of Creativity	{2}	2.0	Artifact	UR	legal	2.71	Ramp	{T}: Add {C}. | {T}: Add {U} or {R}. This artifact deals 1 damage to you.
+main	1	Talisman of Dominance	{2}	2.0	Artifact	UB	legal	0.76	Ramp	{T}: Add {C}. | {T}: Add {U} or {B}. This artifact deals 1 damage to you.
+main	1	Talisman of Indulgence	{2}	2.0	Artifact	BR	legal	1.82	Ramp	{T}: Add {C}. | {T}: Add {B} or {R}. This artifact deals 1 damage to you.
+main	1	Terminate	{B}{R}	2.0	Instant	BR	legal	0.28	Removal	Destroy target creature. It can't be regenerated.
+main	1	Terramorphic Expanse		0.0	Land		legal	0.68	Tutor	{T}, Sacrifice this land: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.
+main	1	The Black Gate		0.0	Legendary Land — Gate	B	legal	10.70		As The Black Gate enters, you may pay 3 life. If you don't, it enters tapped. | {T}: Add {B}. | {1}{B}, {T}: Choose a player with the most life or tied for most life. Target creature can't be blocked by creatures that player controls this turn.
+main	1	Underground River		0.0	Land	UB	legal	0.36		{T}: Add {C}. | {T}: Add {U} or {B}. This land deals 1 damage to you.
+main	1	Unexpected Windfall	{2}{R}{R}	4.0	Instant	R	legal	1.21	Card Draw,Ramp	As an additional cost to cast this spell, discard a card. | Draw two cards and create two Treasure tokens. (They're artifacts with "{T}, Sacrifice this token: Add one mana of any color.")
+main	1	Widespread Brutality	{1}{B}{R}{R}	4.0	Sorcery	BR	legal	0.83	Board Wipe,Removal,Tokens	Amass Zombies 2, then the Army you amassed deals damage equal to its power to each non-Army creature. (To amass Zombies 2, put two +1/+1 counters on an Army you control. It's also a Zombie. If you don't control an Army, create a 0/0 black Zombie Army creature token first.)

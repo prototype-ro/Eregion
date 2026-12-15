@@ -107,10 +107,15 @@ public final class IntegrationCheck {
                     .get(20, TimeUnit.SECONDS);
         }
 
-        void send(JsonObject m) {
+        /** One send at a time: java.net.http drops a text sent while another is still going out. */
+        synchronized void send(JsonObject m) {
             WebSocket w = ws;
             if (w != null && !closed) {
-                w.sendText(m.toString(), true);
+                try {
+                    w.sendText(m.toString(), true).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    say(name, "send failed: " + e);
+                }
             }
         }
 
