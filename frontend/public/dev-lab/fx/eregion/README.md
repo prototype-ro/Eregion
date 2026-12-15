@@ -39,3 +39,51 @@ Blender 5.3.1, Mantaflow gas simulation, rendered in Cycles (GPU, 96 samples, de
   obstacle is masked out in the shader.
 
 The scene, scripts and simulation cache are kept off git on the render PC.
+
+## Spells: dark magic, lightning, freeze
+
+Each kind has two clips: a looping **projectile** and a one-shot **impact**, rendered from above (`...ImpactTop`)
+and from 25° above the ground (`...ImpactSide`). Same format as the dust: 256 x 256 cells, 8 columns, read left
+to right and top to bottom, 8-bit RGBA PNG with **straight (not premultiplied) alpha**, 40 fps, transparent
+background. Each sheet has a `_preview.png` of one frame at 2x over dark grey, for judging only.
+
+| Sheet | Frames | Grid | Length | Loops |
+| --- | --- | --- | --- | --- |
+| `DarkProjectile.png` | 32 | 8 x 4 | 0.8 s | yes, seamless |
+| `DarkImpactTop.png`, `DarkImpactSide.png` | 40 | 8 x 5 | 1.0 s | no; empty at the end |
+| `LightningProjectile.png` | 32 | 8 x 4 | 0.8 s | yes, seamless |
+| `LightningImpactTop.png`, `LightningImpactSide.png` | 32 | 8 x 4 | 0.8 s | no; empty at the end |
+| `FreezeProjectile.png` | 32 | 8 x 4 | 0.8 s | yes, seamless |
+| `FreezeImpactTop.png`, `FreezeImpactSide.png` | 48 | 8 x 6 | 1.2 s | no; empty at the end |
+
+**Projectiles** are side-on and travel to the right. The head sits at about pixel (219, 128) for dark and freeze
+and (223, 128) for lightning; the trail runs left from it. Stretch and rotate the cell along the flight path,
+with the head leading.
+
+**Impacts:** the target is at the centre of the top-view cell (128, 128). In the side views the target's spot
+on the ground is at about (128, 160) for dark, (128, 200) for lightning and (128, 145) for freeze.
+
+### What is baked colour and what is tintable
+
+- **Dark magic:** all baked. Inky near-black smoke (lit, so it has form) with a faint deep-violet glow inside;
+  the impact engulfs the target, swirls and collapses inward with the glow at its core, then a few dark wisps
+  linger and fade. Darkening or hue-shifting it works; multiplying by a light tint will not lighten it.
+- **Lightning:** all baked, slightly bluish white. The bolts switch between 4 branch shapes (projectile) or
+  3 shapes (impact strike) and flicker in brightness. The impact has a one-frame dim leader, a forked strike
+  onto the ground for 7 frames, a blown-out ground flash that decays over about 10 frames, and sparks
+  scattering low that are gone by about frame 23. A soft cool glow is baked in around the bright parts and extends
+  the alpha. It looks best with additive or screen blending; normal alpha blending also works.
+- **Freeze:** the mist is near-neutral white (0.92 to 0.96) and **tintable**: multiply by the cold blue you
+  want. The ice shards and crystals are **baked** pale blue. The impact bursts frost outward along the ground
+  in a rough ring, ice crystals grow in spiky clusters from the centre outward over about 10 frames, hold,
+  then shrink away while the mist settles and fades.
+
+### How they were made
+
+Blender 5.3.1, Cycles (GPU, 96 samples, denoised), Standard view transform, key light from the side at 40°
+plus a weak fill. Smoke and mist are procedural volumes (domain-warped noise shaped by distance fields)
+driven frame by frame from Python, not fluid simulations, so the loops are exact: the pattern scrolls back
+along the trail and crossfades between two offset copies. Lightning is procedural branching geometry with
+emission; its glow is added after rendering. Ice shards are small faceted meshes.
+
+The scenes and scripts are kept off git on the render PC.
