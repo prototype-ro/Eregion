@@ -1,0 +1,64 @@
+{
+  "retrieved": "2026-12-15",
+  "note": "Source textures are not committed; scripts/fetch_textures.py downloads them. Only baked results are embedded in the .glb files.",
+  "textures": [
+    {
+      "role": "white veined marble (columns, balustrade, d20)",
+      "asset": "Marble012",
+      "resolution": "2K JPG",
+      "source": "https://ambientcg.com/view?id=Marble012",
+      "download": "https://ambientcg.com/get?file=Marble012_2K-JPG.zip",
+      "licence": "CC0 1.0 Universal",
+      "licence_url": "https://docs.ambientcg.com/license/",
+      "licence_checked": "CC0 stated on licence page and asset page"
+    },
+    {
+      "role": "worn stone (brazier foot, banner foot, coal bed tinted dark)",
+      "asset": "sandstone_cracks",
+      "resolution": "2K JPG (diffuse, nor_gl, rough, ao)",
+      "source": "https://polyhaven.com/a/sandstone_cracks",
+      "download": "https://api.polyhaven.com/files/sandstone_cracks",
+      "licence": "CC0",
+      "licence_url": "https://polyhaven.com/license",
+      "licence_checked": "CC0 stated on licence page and asset page"
+    },
+    {
+      "role": "gold / brass (bowl, bands, finial, dial, clasp, d20 numerals)",
+      "asset": "Metal048A",
+      "resolution": "2K JPG",
+      "source": "https://ambientcg.com/view?id=Metal048A",
+      "download": "https://ambientcg.com/get?file=Metal048A_2K-JPG.zip",
+      "licence": "CC0 1.0 Universal",
+      "licence_url": "https://docs.ambientcg.com/license/",
+      "licence_checked": "CC0 stated on licence page and asset page"
+    },
+    {
+      "role": "dark wood (banner pole, deck box, dial face)",
+      "asset": "dark_wood",
+      "resolution": "2K JPG (diffuse, nor_gl, rough, ao)",
+      "source": "https://polyhaven.com/a/dark_wood",
+      "download": "https://api.polyhaven.com/files/dark_wood",
+      "licence": "CC0",
+      "licence_url": "https://polyhaven.com/license",
+      "licence_checked": "CC0 stated on licence page and asset page"
+    },
+    {
+      "role": "cloth (banner)",
+      "asset": "velour_velvet",
+      "resolution": "2K JPG (diffuse, nor_gl, rough, ao)",
+      "source": "https://polyhaven.com/a/velour_velvet",
+      "download": "https://api.polyhaven.com/files/velour_velvet",
+      "licence": "CC0",
+      "licence_url": "https://polyhaven.com/license",
+      "licence_checked": "CC0 stated on licence page and asset page"
+    }
+  ],
+  "fonts": [
+    {
+      "role": "d20 numerals",
+      "asset": "Blender built-in text font 'Bfont Regular' (Inter, Blender 4.0+)",
+      "licence": "SIL Open Font License 1.1; only the glyph outlines of 1-20 are used, converted to mesh (no font file is redistributed)",
+      "licence_url": "https://spdx.org/licenses/OFL-1.1.html"
+    }
+  ]
+}
