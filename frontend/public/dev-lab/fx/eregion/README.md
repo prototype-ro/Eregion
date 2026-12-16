@@ -128,7 +128,8 @@ vertical plane through the card centre, square to the camera) and `...Front`: dr
 - **Dark card mask** `DarkCardMask_v2.png`: 512 x 716 cells (the card face), 24 frames, 8 x 3, RGB:
   R = how far the darkness has crept in from the card frame (1 at the frame, falling to 0 at the front),
   G = the bright advancing front edge, B = veins, cracks, two rune bands and a central sigil, revealed behind the
-  front. Play it at the same time as the impact.
+  front. Play it alongside the first 24 frames of the impact (same 30 fps), then hold its last frame while
+  the haze lasts.
 - **Freeze** `FreezeImpactCrystals` + `FreezeImpactMist` (30 fps, 48 frames, 1.6 s): 52 crystals grow along the
   card outline over the first ~10 frames (random twist, tilted outward 20-50 degrees, mostly small), hold with
   glints, then shatter from about frame 34: fragments fly out, bounce once and shrink away by frame 47. Low mist
@@ -139,7 +140,7 @@ vertical plane through the card centre, square to the camera) and `...Front`: dr
   of frost and feathery dendrites around the card outline, 1.7 x 1.7 units, card centred (baked pale blue-white,
   straight alpha); leave it on the ground after the impact.
 - **Dust** `DustImpactV1..V3` (40 fps, 48 frames, 1.2 s): three variants (different seed and blow direction).
-  The front reaches about 70% of its radius by frame 4 and then slows (r = r_max (1 - e^(-t / 0.08 s))), peak
+  The front reaches about 75% of its radius by frame 4 and then slows (r = r_max (1 - e^(-t / 0.08 s))), peak
   spread about 2.3 card lengths across, soft feathered edge, alpha peaks around 0.5-0.6.
 - **Lightning** `LightningImpact` (40 fps, 32 frames, 0.8 s): ground hit only (draw the bolt live): an irregular
   flash with filaments, restrikes on frames 4 and 8, and sparks with motion streaks that bounce once under gravity.
