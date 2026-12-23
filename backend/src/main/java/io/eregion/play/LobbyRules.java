@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -12,6 +13,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import io.eregion.common.ApiException;
+import io.eregion.deck.DeckLegality;
 
 /**
  * What may happen in a lobby, apart from the database: who may join, who may act, when ready resets, what a game needs
@@ -63,6 +65,28 @@ final class LobbyRules {
 			throw ApiException.badRequest("format must be commander or freeform");
 		}
 		return format;
+	}
+
+	static final String STRICT = "strict";
+	static final String RELAXED = "relaxed";
+	private static final Set<String> RULE_LEVELS = Set.of(STRICT, RELAXED, "free");
+
+	/** How far players may act by hand; left out, a new table is relaxed. */
+	static String ruleLevel(String raw) {
+		String level = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+		if (level.isEmpty()) {
+			return RELAXED;
+		}
+		if (!RULE_LEVELS.contains(level)) {
+			throw ApiException.badRequest("ruleLevel must be strict, relaxed or free");
+		}
+		return level;
+	}
+
+	/** Only the host changes the rule level, and only before the start. */
+	static void checkRules(String status, UUID hostId, UUID userId) {
+		requireHost(hostId, userId, "change the table's rules");
+		requireOpen(status);
 	}
 
 	static int maxSeats(int seats) {
@@ -151,41 +175,115 @@ final class LobbyRules {
 		return result;
 	}
 
-	/** Why this deck cannot be played at this table, as the end of a sentence that starts with the deck, or empty when it can. */
-	static Optional<String> deckProblem(String format, Optional<DeckFacts> deck) {
+	/**
+	 * One reason a deck cannot be played at a table: a code and its numbers for the browser, which words it from the copy
+	 * file, and what this service says in a refusal. For the four codes that need no format (gone, trashed, unsaved, empty)
+	 * says is the end of a sentence that starts with the deck; for the rest it is the Commander rule's own sentence.
+	 */
+	record Problem(String code, Integer count, Integer limit, List<String> cards, String says) {
+	}
+
+	/** The codes of {@link #unusable}: problems that need no format. A deck has at most one of them, and then nothing else is looked at. */
+	private static final Set<String> ANY_FORMAT = Set.of("gone", "trashed", "unsaved", "empty");
+
+	/** Why this deck cannot be played at any table, or empty when it can be looked at more closely. */
+	static Optional<Problem> unusable(Optional<DeckFacts> deck) {
 		if (deck.isEmpty()) {
-			return Optional.of("is gone");
+			return Optional.of(plain("gone", "is gone"));
 		}
 		DeckFacts facts = deck.get();
 		if (facts.trashed()) {
-			return Optional.of("is in the trash");
+			return Optional.of(plain("trashed", "is in the trash"));
 		}
 		if (!facts.saved()) {
-			return Optional.of("has no saved version yet");
+			return Optional.of(plain("unsaved", "has no saved version yet"));
 		}
 		if (facts.cards() == 0) {
-			return Optional.of("has no cards in its main deck");
-		}
-		if (COMMANDER.equals(format) && facts.commanders() == 0) {
-			return Optional.of("has no commander, and a Commander table needs one");
+			return Optional.of(plain("empty", "has no cards in its main deck"));
 		}
 		return Optional.empty();
 	}
 
-	/** For a player choosing or readying their own deck. */
-	static void checkDeck(String format, DeckFacts deck) {
-		deckProblem(format, Optional.of(deck)).ifPresent(problem -> {
-			throw ApiException.badRequest("This deck " + problem);
+	private static Problem plain(String code, String says) {
+		return new Problem(code, null, null, List.of(), says);
+	}
+
+	/** Whether the format has rules to hold this deck's cards to. Freeform has none; a deck that cannot be used is not read. */
+	static boolean judged(String format, Optional<DeckFacts> deck) {
+		return COMMANDER.equals(format) && unusable(deck).isEmpty();
+	}
+
+	/**
+	 * Everything that keeps this deck from being played at a table of this format; empty when it can be. lines are the
+	 * commander and main board of the version the facts describe, needed only when the deck is {@link #judged}. A
+	 * Commander table holds the deck to the Commander rules the deck page shows (the engine refuses the same decks, but
+	 * only once the game is being set up); a freeform table takes any deck that has cards.
+	 */
+	static List<Problem> problems(String format, Optional<DeckFacts> deck, List<DeckLegality.Line> lines) {
+		Optional<Problem> unusable = unusable(deck);
+		if (unusable.isPresent()) {
+			return List.of(unusable.get());
+		}
+		if (!COMMANDER.equals(format)) {
+			return List.of();
+		}
+		return DeckLegality.check(lines).stream()
+				.map(issue -> new Problem(issue.code(), issue.count(), issue.limit(), issue.cards(), issue.text()))
+				.toList();
+	}
+
+	/** The problems as the end of a sentence that starts with the deck, without a closing full stop. */
+	static String sentence(List<Problem> problems) {
+		Problem first = problems.get(0);
+		if (ANY_FORMAT.contains(first.code())) {
+			return first.says();
+		}
+		String rules = problems.stream().map(Problem::says).collect(Collectors.joining(" "));
+		return "is not legal in Commander: " + (rules.endsWith(".") ? rules.substring(0, rules.length() - 1) : rules);
+	}
+
+	/** For a player choosing a deck. One that breaks the format's rules may be chosen, so its seat can say why it cannot be played. */
+	static void checkUsable(DeckFacts deck) {
+		unusable(Optional.of(deck)).ifPresent(problem -> {
+			throw ApiException.badRequest("This deck " + problem.says());
 		});
+	}
+
+	/** For a player saying ready: nobody is ready with a deck the table cannot play. */
+	static void checkPlayable(List<Problem> problems) {
+		if (!problems.isEmpty()) {
+			throw ApiException.badRequest("This deck " + sentence(problems));
+		}
+	}
+
+	/** For the start: every seat whose deck cannot be played, by the player's name, in seat order. */
+	static void checkDecks(Map<Seat, List<Problem>> problemsBySeat) {
+		String refusal = problemsBySeat.entrySet().stream()
+				.filter(entry -> !entry.getValue().isEmpty())
+				.map(entry -> entry.getKey().displayName() + "'s deck " + sentence(entry.getValue()))
+				.collect(Collectors.joining(". "));
+		if (!refusal.isEmpty()) {
+			throw ApiException.conflict(refusal);
+		}
 	}
 
 	/** Host only, before the start, two players or more, everyone ready with a deck. The decks themselves are checked apart. */
 	static void checkStart(String status, UUID hostId, UUID userId, List<Seat> seats) {
+		checkMayStart(status, hostId, userId, seats);
+		checkAllReady(seats);
+	}
+
+	/** The first half of {@link #checkStart}: the host, an open table, two players or more. */
+	static void checkMayStart(String status, UUID hostId, UUID userId, List<Seat> seats) {
 		requireHost(hostId, userId, "start the game");
 		requireOpen(status);
 		if (seats.size() < MIN_SEATS) {
 			throw ApiException.conflict("A game needs at least " + MIN_SEATS + " players");
 		}
+	}
+
+	/** The second half: everyone ready with a deck. The service looks at the chosen decks in between, so a deck that cannot be played is named first. */
+	static void checkAllReady(List<Seat> seats) {
 		List<Seat> waiting = seats.stream().filter(seat -> !seat.ready() || seat.deckId() == null).toList();
 		if (!waiting.isEmpty()) {
 			throw ApiException.conflict("Waiting for " + waiting.stream().map(Seat::displayName).collect(Collectors.joining(", ")) + " to be ready");
@@ -215,7 +313,7 @@ final class LobbyRules {
 		return seated(seats, userId).isPresent() ? Leave.FREE_SEAT : Leave.NOTHING;
 	}
 
-	/** The decks are for the players at a game in progress, and nobody else. */
+	/** The export is for the players at a game in progress, and nobody else; each of them then gets their own deck only. */
 	static void checkExport(String status, List<Seat> seats, UUID userId) {
 		if (seated(seats, userId).isEmpty()) {
 			throw ApiException.forbidden("Only players at this table can see its decks");

@@ -43,7 +43,7 @@ class TablemateArtTest extends PostgresTest {
 
 	@BeforeAll
 	static void wire() {
-		lobbies = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), PlayTickets.off());
+		lobbies = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), PlayTickets.off(), new io.eregion.deck.DeckRepository(jdbc, new org.springframework.jdbc.core.JdbcTemplate(dataSource)));
 		decks = new DeckService(new DeckRepository(jdbc, new JdbcTemplate(dataSource)), new UserRepository(jdbc));
 		art = new CustomPrintingRepository(jdbc);
 		tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -71,7 +71,7 @@ class TablemateArtTest extends PostgresTest {
 
 	/** The owner and the mate at an open table, each with a deck; the owner's deck shows the given art. */
 	private String table(UUID ownerDeck) {
-		String code = inTx(() -> lobbies.create(owner, new CreateLobbyRequest("Art", "commander", 4))).code();
+		String code = inTx(() -> lobbies.create(owner, new CreateLobbyRequest("Art", "freeform", 4))).code();
 		inTx(() -> lobbies.join(code, mate));
 		inTx(() -> lobbies.seat(code, owner, new SeatRequest(ownerDeck, true)));
 		inTx(() -> lobbies.seat(code, mate, new SeatRequest(deck(mate, null, null, null), true)));
@@ -133,7 +133,7 @@ class TablemateArtTest extends PostgresTest {
 	void sittingAtAnotherTableIsNotEnough() {
 		UUID crown = LobbyServiceTest.art(owner, commander, "Crown");
 		table(deck(owner, crown, null, null));
-		String other = inTx(() -> lobbies.create(stranger, new CreateLobbyRequest("Other", "commander", 4))).code();
+		String other = inTx(() -> lobbies.create(stranger, new CreateLobbyRequest("Other", "freeform", 4))).code();
 		inTx(() -> lobbies.join(other, mate));
 
 		assertThat(sees(stranger, crown)).isFalse();

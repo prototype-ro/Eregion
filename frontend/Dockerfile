@@ -4,6 +4,10 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+# Baked into the browser code at build time. Not an address: the play bridge's address comes from the API with each
+# ticket, so a tunnel that changes address needs no rebuild. "xmage" makes a host's Start use the real engine.
+ARG NEXT_PUBLIC_PLAY_ENGINE=mock
+ENV NEXT_PUBLIC_PLAY_ENGINE=$NEXT_PUBLIC_PLAY_ENGINE
 RUN npm run build
 
 FROM node:22-alpine

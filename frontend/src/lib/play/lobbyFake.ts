@@ -3,7 +3,8 @@
  * Everything here is pure: a database value goes in, a new one comes out, and nothing touches storage, the clock or
  * the network. lib/play/lobby.ts wraps it in localStorage so two tabs share a lobby. The rules are the document's.
  */
-import type { DeckExport, Lobby, LobbySeat } from "./lobby.ts";
+import type { DeckExport, DeckProblem, Lobby, LobbySeat } from "./lobby.ts";
+import { deckProblemText, unplayableSeats } from "./lobbyCopy.ts";
 import { SAMPLE_LOOK_COUNT, samplePlaymat, sampleSleeve } from "./sampleLooks.ts";
 
 export type StoredSeat = Omit<LobbySeat, "you">;
@@ -26,7 +27,16 @@ export interface FakeDeck {
   name: string;
   commanders: { name: string; imageArtCrop: string | null }[];
   cards: DeckExport["cards"];
+  /** What a Commander table finds wrong with it. The fake's decks are not counted card by card: this stands in for the check. */
+  problems?: DeckProblem[];
 }
+
+/** Why this deck cannot be played in this format. Freeform takes any deck. */
+export function fakeProblems(format: string, deck: FakeDeck): DeckProblem[] {
+  return format === "commander" ? (deck.problems ?? []) : [];
+}
+
+const reasons = (seat: Pick<StoredSeat, "deckProblems">) => seat.deckProblems.map(deckProblemText).join(" ");
 
 /** A refusal, with the HTTP status the real API would answer. */
 export class FakeError extends Error {
@@ -55,7 +65,17 @@ export function viewLobby(lobby: StoredLobby, userId: string, lookOf?: LookOf): 
   const { updatedAt: _updatedAt, kicked: _kicked, seats, ...rest } = lobby;
   void _updatedAt;
   void _kicked;
-  return { ...rest, result: rest.result ?? null, seats: seats.map((seat) => ({ ...seat, sleeve: seat.sleeve ?? null, playmat: seat.playmat ?? null, ...lookOf?.(seat), you: seat.userId === userId })) };
+  return { ...rest, result: rest.result ?? null, seats: seats.map((seat) => ({
+      ...seat,
+      sleeve: seat.sleeve ?? null,
+      playmat: seat.playmat ?? null,
+      // Seats stored before the lobby checked decks carry neither field.
+      deckPlayable: seat.deckPlayable ?? (seat.deckId ? true : null),
+      deckProblems: seat.deckProblems ?? [],
+      ...lookOf?.(seat),
+      you: seat.userId === userId,
+    })),
+  };
 }
 
 function need(db: FakeDb, code: string): StoredLobby {
@@ -109,12 +129,23 @@ export function createLobby(
     createdAt: now.toISOString(),
     startedAt: null,
     version: 0,
-    seats: [{ seat: 0, userId: user.id, displayName: user.displayName, deckId: null, deckName: null, commanders: [], ready: false, sleeve: null, playmat: null }],
+    seats: [{ seat: 0, userId: user.id, displayName: user.displayName, deckId: null, deckName: null, commanders: [], ready: false, sleeve: null, playmat: null, deckPlayable: null, deckProblems: [] }],
     game: null,
     result: null,
+    ruleLevel: "relaxed",
     updatedAt: now.toISOString(),
   };
   return put(db, lobby, now);
+}
+
+/** The host sets the table's rule level for actions by hand, while the lobby is open (PUT /lobbies/{code}/rules). */
+export function setRules(db: FakeDb, userId: string, code: string, ruleLevel: string, now: Date): { db: FakeDb; lobby: StoredLobby } {
+  const lobby = need(db, code);
+  if (ruleLevel !== "strict" && ruleLevel !== "relaxed" && ruleLevel !== "free") throw new FakeError(400, "ruleLevel must be strict, relaxed or free");
+  if (lobby.hostUserId !== userId) throw new FakeError(403, "Only the host can change the rules.");
+  if (lobby.status !== "open") throw new FakeError(409, "This lobby is no longer open.");
+  if (lobby.ruleLevel === ruleLevel) return { db, lobby };
+  return put(db, { ...lobby, ruleLevel }, now);
 }
 
 /**
@@ -164,7 +195,7 @@ export function joinLobby(db: FakeDb, user: FakeUser, code: string, now: Date): 
   // The lowest free seat number, so a seat someone left is taken again.
   let seat = 0;
   while (lobby.seats.some((taken) => taken.seat === seat)) seat += 1;
-  const seats = [...lobby.seats, { seat, userId: user.id, displayName: user.displayName, deckId: null, deckName: null, commanders: [], ready: false, sleeve: null, playmat: null }].sort(
+  const seats = [...lobby.seats, { seat, userId: user.id, displayName: user.displayName, deckId: null, deckName: null, commanders: [], ready: false, sleeve: null, playmat: null, deckPlayable: null, deckProblems: [] }].sort(
     (a, b) => a.seat - b.seat,
   );
   return put(db, { ...lobby, seats }, now);
@@ -195,11 +226,14 @@ export function setSeat(
   if (body.deckId !== undefined && body.deckId !== null && body.deckId !== mine.deckId) {
     const deck = ownDecks.find((candidate) => candidate.id === body.deckId);
     if (!deck) throw new FakeError(403, "That deck is not yours.");
+    // A deck that breaks the format's rules may be chosen: the seat then says why it cannot be played.
+    const problems = fakeProblems(lobby.format, deck);
     // A different deck clears ready: the table agreed to the old one.
-    next = { ...next, deckId: deck.id, deckName: deck.name, commanders: deck.commanders, ready: false };
+    next = { ...next, deckId: deck.id, deckName: deck.name, commanders: deck.commanders, ready: false, deckPlayable: problems.length === 0, deckProblems: problems };
   }
   if (body.ready !== undefined) {
     if (body.ready && !next.deckId) throw new FakeError(400, "Pick a deck before you ready up.");
+    if (body.ready && !mine.ready && next.deckPlayable === false) throw new FakeError(400, `This deck cannot be played at this table. ${reasons(next)}`);
     next = { ...next, ready: body.ready };
   }
   if (next === mine) return { db, lobby };
@@ -220,6 +254,9 @@ export function startLobby(db: FakeDb, userId: string, code: string, body: { eng
   if (lobby.hostUserId !== userId) throw new FakeError(403, "Only the host can start the game.");
   if (lobby.status !== "open") throw new FakeError(409, "This lobby is no longer open.");
   if (lobby.seats.length < 2) throw new FakeError(409, "A game needs at least two players.");
+  // A deck that cannot be played is named before anyone is waited for.
+  const bad = unplayableSeats(lobby.seats);
+  if (bad.length > 0) throw new FakeError(409, bad.map((seat) => `${seat.displayName}'s deck cannot be played at this table. ${reasons(seat)}`).join(" "));
   if (lobby.seats.some((seat) => !seat.ready || !seat.deckId)) throw new FakeError(409, "Everyone has to be ready first.");
   if (!body.engine || !body.room) throw new FakeError(400, "A game needs an engine and a room.");
   return put(db, { ...lobby, status: "started", startedAt: now.toISOString(), game: { engine: body.engine, room: body.room } }, now);
@@ -228,8 +265,10 @@ export function startLobby(db: FakeDb, userId: string, code: string, body: { eng
 export function lobbyDecks(db: FakeDb, userId: string, code: string, allDecks: FakeDeck[], lookOf?: LookOf): DeckExport[] {
   const lobby = need(db, code);
   if (lobby.status !== "started") throw new FakeError(409, "Decks are handed out once the game has started.");
-  if (!seatOf(lobby, userId)) throw new FakeError(403, "Only seated players get the decks.");
-  return lobby.seats.map((seat) => {
+  const own = seatOf(lobby, userId);
+  if (!own) throw new FakeError(403, "Only seated players get the decks.");
+  // Only the caller's own seat, as the server answers: nobody is handed another player's deck list.
+  return [own].map((seat) => {
     const deck = allDecks.find((candidate) => candidate.id === seat.deckId);
     return { seat: seat.seat, deckId: seat.deckId ?? "", deckName: seat.deckName ?? "", sleeve: seat.sleeve ?? null, playmat: seat.playmat ?? null, ...lookOf?.(seat), cards: deck?.cards ?? [] };
   });
@@ -244,7 +283,9 @@ export function addSimulatedGuest(db: FakeDb, code: string, decks: FakeDeck[], n
   const name = GUEST_NAMES.find((candidate) => !taken.has(candidate)) ?? `Guest ${lobby.seats.length + 1}`;
   const guest: FakeUser = { id: `guest-${name.toLowerCase()}-${Math.floor(random() * 1e6)}`, displayName: name };
   const joined = joinLobby(db, guest, code, now);
-  const deck = decks[Math.floor(random() * decks.length)];
+  // A guest brings a deck the table can play, or could never say ready.
+  const playable = decks.filter((candidate) => fakeProblems(lobby.format, candidate).length === 0);
+  const deck = playable[Math.floor(random() * playable.length)];
   const seated = setSeat(joined.db, guest.id, code, { deckId: deck.id }, decks, now);
   const ready = setSeat(seated.db, guest.id, code, { ready: true }, decks, now);
   // Guests bring varied looks, and some bring none, so every case is on screen.
@@ -261,10 +302,11 @@ function scry(path: string, kind: "art_crop" | "normal"): string {
   return `https://cards.scryfall.io/${kind}/front/${path}`;
 }
 
-function fakeDeck(id: string, name: string, commander: string, setCode: string, collectorNumber: string, path: string): FakeDeck {
+function fakeDeck(id: string, name: string, commander: string, setCode: string, collectorNumber: string, path: string, problems?: DeckProblem[]): FakeDeck {
   return {
     id,
     name,
+    problems,
     commanders: [{ name: commander, imageArtCrop: scry(path, "art_crop") }],
     cards: [
       {
@@ -286,4 +328,12 @@ export const FAKE_DECKS: FakeDeck[] = [
   fakeDeck("fake-meren", "Clan Nel Toth", "Meren of Clan Nel Toth", "tdc", "297", "5/0/508b1442-bf2c-4ad6-9bcf-bd894e081ab6.jpg?1783907026"),
   fakeDeck("fake-talrand", "Sky Summons", "Talrand, Sky Summoner", "otc", "116", "1/b/1be3ed47-072e-481a-b3d9-dc232ac4b24f.jpg?1783911937"),
   fakeDeck("fake-kaalia", "The Vast Accord", "Kaalia of the Vast", "mh3", "290", "e/7/e71c8c39-3fbb-4a42-9cf6-b3224f5a56fc.jpg?1783911211"),
+  // Two decks a Commander table cannot play, so the lobby's refusal can be seen without a backend.
+  fakeDeck("fake-kaalia-uncut", "The Vast Accord, uncut", "Kaalia of the Vast", "mh3", "290", "e/7/e71c8c39-3fbb-4a42-9cf6-b3224f5a56fc.jpg?1783911211", [
+    { code: "size", count: 129, limit: 100, cards: [] },
+  ]),
+  fakeDeck("fake-talrand-splash", "Sky Summons, splashed", "Talrand, Sky Summoner", "otc", "116", "1/b/1be3ed47-072e-481a-b3d9-dc232ac4b24f.jpg?1783911937", [
+    { code: "color_identity", count: 6, limit: null, cards: ["Cultivate", "Dark Ritual", "Lightning Bolt", "Swords to Plowshares"] },
+    { code: "banned", count: 1, limit: null, cards: ["Mana Crypt"] },
+  ]),
 ];

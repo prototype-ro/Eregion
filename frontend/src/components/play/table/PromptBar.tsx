@@ -1,15 +1,21 @@
 "use client";
 
 import { CaretDownIcon, CaretUpIcon, MinusIcon, PlusIcon } from "@phosphor-icons/react";
-import { ManaCost } from "@/components/Mana";
-import { t } from "@/lib/play/copy";
-import type { Answer, GameObject, PassUntil, Prompt } from "@/lib/play/protocol";
-import { answerFor, moveInOrder, type Selection } from "@/lib/play/selection";
-import { btn, stdIcon } from "@/lib/ui";
-import { CardPicture } from "./CardPanel";
+import { useState } from "react";
+import { ManaCost, ManaText } from "@/components/Mana";
+import { t, type CopyKey } from "@/lib/play/copy";
+import { countRender } from "@/lib/play/devCount";
+import { cleanLabel, flowButtons, isQuickPick, lineHints, oneLineRules, pickCount, promptLines, typedNumber, type FlowButtonId } from "@/lib/play/flow";
+import type { Answer, GameObject, Prompt, Seat } from "@/lib/play/protocol";
+import { LONG_CHOICE } from "@/lib/play/longChoice";
+import { LongChoice } from "./LongChoice";
+import { answerFor, chooseKey, distributeRow, keyCounts, moveInOrder, setKeyCount, type Selection } from "@/lib/play/selection";
+import { artStrip } from "./StackColumn";
 
 interface Props {
   prompt: Prompt | null;
+  /** The player, whose own types a long choice (a creature type) puts first. */
+  seat?: Seat | null;
   selection: Selection;
   change: (patch: Partial<Selection>) => void;
   answer: (answer: Answer) => void;
@@ -20,44 +26,141 @@ interface Props {
   offTable: string[];
   pick: (id: string) => void;
   error: string | null;
-  /** What to say while nothing is asked. */
+  /** What to say while nothing is asked, and a quieter line under it when there is one. */
   waiting: string;
+  waitingNote?: string | null;
   /** How many things can be played right now, for the priority prompt. */
   playable: number;
-  /** The card a prompt is about, when there is one, shown beside its text. */
+  /** The card a prompt is about, when there is one, named above its text. */
   source?: GameObject | null;
   /** A short word for what the source is doing, such as Spell or Trigger. */
   sourceTag?: string | null;
-  /** An answer was sent and the next prompt has not arrived yet: the bar stays in place, inert. */
+  /** An answer was sent and the next prompt has not arrived yet: the question stays in place, inert. */
   busy?: boolean;
-  /** The solid pass button's wording for this question and phase. */
-  passLabel?: string;
-  /** Pause auto pass rather than let it pass for the player. Absent when auto pass is already off. */
+  /** Hold: a switch, on while `holding`. With it on the game asks the player at every chance to act. */
   onHold?: (() => void) | null;
+  holding?: boolean;
+  /** End turn (or OK to all) is under way: it can be stopped from the waiting line. */
+  onStopPassing?: (() => void) | null;
+  /** The table waits on another player: tells them so. `nudgeResting`: one was just sent, the next is not taken yet. */
+  onNudge?: (() => void) | null;
+  nudgeName?: string;
+  nudgeResting?: boolean;
+  /** A cost is about to be paid without asking: a short moment to pay now, by hand, or back out. */
+  payBeat?: boolean;
+  onByHand?: (() => void) | null;
+  narrow?: boolean;
+  /** True on the player's own turn: the pass to the next turn is then "End turn". */
+  ownTurn?: boolean;
+  /** Opens the card the prompt is about, to read it. */
+  onSource?: (object: GameObject) => void;
+  /** Whether keys are shown: beside each answer, and the rest on one line under the answers (wide screens only). */
+  keyLine?: boolean;
+  /** Whether costs are paid without asking, so that paying by hand has a key worth naming. */
+  autoPay?: boolean;
+  /** How many spells and abilities are on the stack: with two or more, a respond moment offers "OK to all". */
+  stackSize?: number;
+  /** The options of a choice are shown at the card it is about (Actions.tsx): only its words and Cancel stay here. */
+  choiceAt?: boolean;
+  /** A respond moment (something on the stack): the title already says what can be done. */
+  respond?: boolean;
 }
 
-/** The long passes, in the order they are offered. Short enough for a row on a phone. */
-const PASS_LABELS: Record<PassUntil, string> = {
-  nextStep: "Next step",
-  stackEmpty: t("prompt.priority.passUntilStackEmpty"),
-  endOfTurn: t("prompt.priority.passToEndOfTurn"),
-  myTurn: t("prompt.priority.passToMyTurn"),
+/** What each button of a priority prompt is called. On another player's turn "End turn" is "To next turn". */
+export const flowLabel = (id: FlowButtonId, ownTurn: boolean): string => {
+  switch (id) {
+    case "ok":
+      return t("flow.ok");
+    case "okAll":
+      return t("flow.okAll");
+    case "attack":
+      return t("flow.attack");
+    case "endTurn":
+      return t(ownTurn ? "prompt.priority.passToEndOfTurn" : "prompt.priority.passToNextTurn");
+    default:
+      return t("prompt.priority.pass");
+  }
 };
-const PASS_ORDER: PassUntil[] = ["stackEmpty", "endOfTurn", "myTurn"];
+/** What a button does, in full, for a pointer resting on it and for a screen reader; the plain ones need none. */
+const FLOW_HINTS: Partial<Record<FlowButtonId, string>> = {
+  okAll: t("flow.okAll.hint"),
+  attack: t("flow.attack.hint"),
+  endTurn: t("flow.endTurn.hint"),
+};
 
-const chip = (on: boolean) =>
-  `${btn.secondary} ${on ? "!border-ink !bg-[color-mix(in_srgb,var(--accent)_70%,var(--bg))] !text-on-accent" : ""}`;
-
-function Stepper({ value, min, max, onChange, label }: { value: number; min: number; max: number; onChange: (value: number) => void; label: string }) {
+/** Hold, as a switch: the diamond is there while it is on. */
+export function HoldSwitch({ on, onToggle, keys = true }: { on: boolean; onToggle: () => void; keys?: boolean }) {
   return (
-    <span className="inline-flex items-center gap-2">
-      <button type="button" className={stdIcon("md", "secondary")} disabled={value <= min} onClick={() => onChange(value - 1)} aria-label={`Less ${label}`}>
+    <Act pressed={on} keys={keys ? "H" : undefined} hint={t("flow.hold.hint")} label={`${t("flow.hold")}: ${t(on ? "table.on" : "table.off")}. ${t("flow.hold.hint")}`} onClick={onToggle}>
+      {t("flow.hold")}
+    </Act>
+  );
+}
+
+/** The key that gives an answer, written small beside it. Not shown where there is no keyboard. */
+export function Key({ children }: { children: string }) {
+  return (
+    <kbd className="play-key" aria-hidden>
+      {children}
+    </kbd>
+  );
+}
+
+/** A plain answer: spaced capitals. The main one takes the world's light and a line under it. */
+export function Act({ main, pressed, disabled, onClick, label, hint, keys, children }: { main?: boolean; pressed?: boolean; disabled?: boolean; onClick: () => void; label?: string; hint?: string; keys?: string; children: React.ReactNode }) {
+  return (
+    <button type="button" className="play-act" data-main={main || undefined} aria-pressed={pressed} aria-label={label} aria-keyshortcuts={keys} title={hint} disabled={disabled} onClick={onClick}>
+      <span className="play-act-label">{children}</span>
+      {keys && <Key>{keys}</Key>}
+    </button>
+  );
+}
+
+/** A count with a minus and a plus. A press on the number itself lets it be typed (X = 40 is not forty presses), kept between `min` and `max`. */
+export function Stepper({ value, min, max, onChange, label }: { value: number; min: number; max: number; onChange: (value: number) => void; label: string }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const commit = () => {
+    const next = typed === null ? null : typedNumber(typed, min, max);
+    setTyped(null);
+    if (next !== null && next !== value) onChange(next);
+  };
+  return (
+    <span className="inline-flex flex-none items-center">
+      <button type="button" className="play-sign" disabled={value <= min} onClick={() => onChange(value - 1)} aria-label={t("table.less", { what: label })}>
         <MinusIcon size={14} />
       </button>
-      <span className="min-w-9 text-center font-mono text-[20px]" aria-live="polite">
-        {value}
-      </span>
-      <button type="button" className={stdIcon("md", "secondary")} disabled={value >= max} onClick={() => onChange(value + 1)} aria-label={`More ${label}`}>
+      {typed === null ? (
+        <button type="button" className="play-num play-count min-w-10 text-center text-[26px]" disabled={max <= min} onClick={() => setTyped(String(value))} aria-label={t("table.typeNumber", { what: label, value })} title={t("table.typeNumber.hint", { min, max })} aria-live="polite">
+          {value}
+        </button>
+      ) : (
+        <input
+          autoFocus
+          className="play-num play-count-input text-center text-[26px]"
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          enterKeyHint="done"
+          value={typed}
+          aria-label={t("table.typeNumber", { what: label, value })}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setTyped(event.currentTarget.value.replace(/[^0-9-]/g, "").slice(0, 6))}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            // Enter takes the number and Escape gives it up; neither reaches the question's own keys.
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              commit();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setTyped(null);
+            }
+          }}
+        />
+      )}
+      <button type="button" className="play-sign" disabled={value >= max} onClick={() => onChange(value + 1)} aria-label={t("table.more", { what: label })}>
         <PlusIcon size={14} />
       </button>
     </span>
@@ -65,21 +168,23 @@ function Stepper({ value, min, max, onChange, label }: { value: number; min: num
 }
 
 /**
- * The one place a prompt is answered from. Cards are chosen on the table; everything else (and every confirm) is a
- * button here, large enough for a thumb. Passing priority is always the solid button on the right.
+ * The one place a prompt is answered from, in the lower band: the question (a title and one line of detail) and its
+ * answers as plain spaced capitals, the main answer in the world's light with a line under it. Cards are chosen on
+ * the table; what a question needs beyond that (a list of options, an order, amounts) opens upward as a plain list.
  */
-export function PromptBar({ prompt, selection, change, answer, cancel, label, offTable, pick, error, waiting, playable, source, sourceTag, busy, passLabel, onHold }: Props) {
+export function PromptBar({ prompt, selection, change, answer, cancel, label, offTable, pick, error, waiting, waitingNote, playable, source, sourceTag, busy, onHold, holding = false, onStopPassing, onNudge, nudgeName, nudgeResting = false, payBeat = false, onByHand, narrow, ownTurn = false, onSource, keyLine = true, autoPay = false, stackSize = 0, choiceAt = false, respond = false, seat = null }: Props) {
+  countRender("PromptBar");
   const ready = prompt ? answerFor(prompt, selection) : null;
   const confirm = (text: string) => (
-    <button type="button" className={btn.primary} disabled={!ready} onClick={() => ready && answer(ready)}>
+    <Act main disabled={!ready} keys="Enter" onClick={() => ready && answer(ready)}>
       {text}
-    </button>
+    </Act>
   );
   // Cancel is offered only where the engine says backing out costs nothing.
   const back = prompt?.cancellable ? (
-    <button type="button" className={btn.quiet} onClick={cancel}>
+    <Act keys="Esc" onClick={cancel}>
       {t("prompt.cancel")}
-    </button>
+    </Act>
   ) : null;
 
   let body: React.ReactNode = null;
@@ -88,99 +193,119 @@ export function PromptBar({ prompt, selection, change, answer, cancel, label, of
 
   if (prompt) {
     switch (prompt.kind) {
-      case "priority":
-        hint = playable > 0 ? `${playable} you can play are lit on the table.` : "Nothing to play right now.";
+      case "priority": {
+        // One main button, worded for why the game stopped here (lib/play/flow.ts), and Hold beside it.
+        const can = playable > 0 ? (playable === 1 ? t("table.hint.playableOne") : t("table.hint.playable", { count: playable })) : null;
+        const flow = prompt.flow as string | undefined;
+        hint = flow === "held" ? t("flow.hint.held") : flow === "combat" ? t("flow.hint.combat") : respond ? can : (can ?? t("table.hint.nothing"));
         actions = (
           <>
-            {onHold && (
-              <button type="button" className={btn.secondary} onClick={onHold}>
-                {t("prompt.priority.holdPriority")}
-              </button>
-            )}
-            <button type="button" className={btn.primary} onClick={() => answer({ kind: "pass" })}>
-              {passLabel ?? t("prompt.priority.pass")}
-            </button>
+            {onHold && <HoldSwitch on={holding} onToggle={onHold} keys={!narrow} />}
+            {flowButtons(prompt, stackSize).map((button) => (
+              <Act key={button.id} main={button.main} keys={button.key ?? undefined} hint={FLOW_HINTS[button.id]} label={FLOW_HINTS[button.id] ? `${flowLabel(button.id, ownTurn)}. ${FLOW_HINTS[button.id]}` : undefined} onClick={() => answer(button.answer)}>
+                {flowLabel(button.id, ownTurn)}
+              </Act>
+            ))}
           </>
         );
-        // The engine asks for priority very often: the long passes sit right under Pass, one tap each.
-        if (PASS_ORDER.some((until) => prompt.passUntil.includes(until))) {
-          body = (
-            <div className="-mx-1 flex flex-nowrap items-center gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap [&>*]:flex-none" role="group" aria-label="Pass until">
-              <span className="text-[12px] text-muted max-sm:hidden">Pass until</span>
-              {PASS_ORDER.filter((until) => prompt.passUntil.includes(until)).map((until) => (
-                <button key={until} type="button" className={`${btn.secondary} max-sm:!px-3.5`} aria-label={`Pass until: ${PASS_LABELS[until]}`} onClick={() => answer({ kind: "pass", until })}>
-                  {PASS_LABELS[until]}
-                </button>
-              ))}
-            </div>
-          );
-        }
         break;
+      }
       case "mulligan":
-        hint = `${prompt.handSize} cards in hand.`;
+        hint = t("table.hint.handSize", { count: prompt.handSize });
         actions = (
           <>
-            <button type="button" className={btn.secondary} onClick={() => answer({ kind: "mulligan", keep: false })}>
+            <Act keys="M" onClick={() => answer({ kind: "mulligan", keep: false })}>
               {t("prompt.mulligan.mulligan")}
-            </button>
-            <button type="button" className={btn.primary} onClick={() => answer({ kind: "mulligan", keep: true })}>
+            </Act>
+            <Act main keys="K" onClick={() => answer({ kind: "mulligan", keep: true })}>
               {t("prompt.mulligan.keep")}
-            </button>
+            </Act>
           </>
         );
         break;
       case "yesNo":
         actions = (
           <>
-            <button type="button" className={btn.secondary} onClick={() => answer({ kind: "yesNo", value: false })}>
-              {prompt.no}
-            </button>
-            <button type="button" className={btn.primary} onClick={() => answer({ kind: "yesNo", value: true })}>
-              {prompt.yes}
-            </button>
+            <Act keys="N" onClick={() => answer({ kind: "yesNo", value: false })}>
+              <ManaText text={cleanLabel(prompt.no)} />
+            </Act>
+            <Act main keys="Y" onClick={() => answer({ kind: "yesNo", value: true })}>
+              <ManaText text={cleanLabel(prompt.yes)} />
+            </Act>
           </>
         );
         break;
       case "choice": {
         const single = prompt.min === 1 && prompt.max === 1;
-        body = (
-          <ul className="flex flex-col gap-2">
-            {prompt.options.map((option) => {
+        // Modes that may be taken more than once (Confluences): a count for each, up to `max` in all.
+        const counts = keyCounts(selection.keys);
+        const full = selection.keys.length >= prompt.max;
+        body = prompt.options.length >= LONG_CHOICE && !prompt.repeats ? (
+          <LongChoice prompt={prompt} seat={seat} chosen={selection.keys} optionClass="play-opt" listClass="play-list" onOption={(key) => (single ? answer({ kind: "choice", keys: [key] }) : change({ keys: chooseKey(prompt, selection.keys, key) }))} />
+        ) : (
+          <ul className="play-list">
+            {prompt.options.map((option, at) => {
               const on = selection.keys.includes(option.key);
+              const words = (
+                <span className="min-w-0">
+                  <ManaText text={cleanLabel(option.label)} />
+                </span>
+              );
+              if (prompt.repeats && !single) {
+                const count = counts[option.key] ?? 0;
+                return (
+                  <li key={option.key} className="play-line justify-between" data-on={count > 0 || undefined}>
+                    <span className="play-opt-key" aria-hidden>
+                      {at < 9 ? at + 1 : ""}
+                    </span>
+                    <span className="min-w-0 flex-1">{words}</span>
+                    <Stepper value={count} min={0} max={count + (full ? 0 : 1)} onChange={(value) => change({ keys: setKeyCount(selection.keys, option.key, value, prompt.max) })} label={cleanLabel(option.label)} />
+                  </li>
+                );
+              }
               return (
                 <li key={option.key}>
                   <button
                     type="button"
                     aria-pressed={on}
-                    className={`w-full rounded-2xl border px-4 py-2.5 text-left text-[14px] leading-snug outline-offset-2 transition-colors focus-visible:outline-2 focus-visible:outline-accent-text [@media(pointer:coarse)]:py-3 ${on ? "border-ink bg-[color-mix(in_srgb,var(--accent)_70%,var(--bg))]" : "border-line bg-[color-mix(in_srgb,var(--text)_6%,var(--bg))] hover:border-[color-mix(in_srgb,var(--text)_34%,var(--bg))]"}`}
+                    className="play-opt"
                     onClick={() => {
                       if (single) answer({ kind: "choice", keys: [option.key] });
-                      else change({ keys: on ? selection.keys.filter((key) => key !== option.key) : selection.keys.length < prompt.max ? [...selection.keys, option.key] : selection.keys });
+                      else change({ keys: chooseKey(prompt, selection.keys, option.key) });
                     }}
                   >
-                    {option.label}
+                    {/* The table numbers the options itself: the number is the key that takes it. */}
+                    <span className="play-opt-key" aria-hidden>
+                      {at < 9 ? at + 1 : ""}
+                    </span>
+                    {words}
                   </button>
                 </li>
               );
             })}
           </ul>
         );
-        if (!single) hint = prompt.min === prompt.max ? `Choose ${prompt.min}.` : `Choose ${prompt.min} to ${prompt.max}.`;
+        if (choiceAt) {
+          hint = "Choose at the card.";
+          actions = back;
+          body = null;
+          break;
+        }
+        hint = single ? t("prompt.choice.chooseOne") : prompt.min === prompt.max ? t("table.hint.chooseExact", { count: prompt.min }) : prompt.min <= 0 ? t("prompt.pick.upTo", { max: prompt.max }) : t("table.hint.chooseRange", { min: prompt.min, max: prompt.max });
+        if (prompt.repeats && !single) hint = `${hint} ${selection.keys.length} of ${prompt.max} chosen. A mode may be chosen more than once.`;
         actions = (
           <>
             {back}
-            {!single && confirm(t("prompt.pick.confirm"))}
+            {!single && confirm(selection.keys.length === 0 && prompt.min <= 0 ? t("table.chooseNone") : t("prompt.pick.confirm"))}
           </>
         );
         break;
       }
       case "number":
         body = (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="play-line justify-end">
             <Stepper value={selection.value} min={prompt.min} max={prompt.max} onChange={(value) => change({ value })} label="" />
-            <button type="button" className={btn.quiet} onClick={() => change({ value: prompt.max })}>
-              Most: <span className="font-mono">{prompt.max}</span>
-            </button>
+            <Act onClick={() => change({ value: prompt.max })}>{t("table.most", { max: prompt.max })}</Act>
           </div>
         );
         actions = (
@@ -191,91 +316,111 @@ export function PromptBar({ prompt, selection, change, answer, cancel, label, of
         );
         break;
       case "pick": {
-        const need = prompt.min === prompt.max ? `${prompt.min}` : `${prompt.min} to ${prompt.max}`;
-        hint = `Chosen ${selection.picks.length} of ${need}.${prompt.shown.length > 0 ? " Choose from the cards shown." : prompt.objects.length > offTable.length ? " Tap what is lit." : ""}`;
+        // One at most wanted: the first tap is the answer, so there is nothing to count and nothing to confirm.
+        const quick = isQuickPick(prompt);
+        const count = pickCount(selection.picks.length, prompt.min, prompt.max);
+        hint = quick
+          ? prompt.shown.length > 0
+            ? t("table.hint.quickShown")
+            : t("table.hint.quickPick")
+          : `${t(count.key, count.values)}${prompt.shown.length > 0 ? ` ${t("table.hint.fromShown")}` : prompt.objects.length > offTable.length ? ` ${t("table.hint.tapLit")}` : ""}`;
         const buttons = [...prompt.seats, ...offTable];
         body =
           buttons.length > 0 ? (
-            <div className="-mx-1 flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap [&>*]:flex-none">
+            <div className="flex flex-wrap items-center justify-end gap-x-6">
               {buttons.map((id) => (
-                <button key={id} type="button" aria-pressed={selection.picks.includes(id)} className={chip(selection.picks.includes(id))} onClick={() => pick(id)}>
+                <Act key={id} pressed={selection.picks.includes(id)} onClick={() => pick(id)}>
                   {label(id)}
-                </button>
+                </Act>
               ))}
             </div>
           ) : null;
         actions = (
           <>
             {back}
-            {confirm(selection.picks.length === 0 && prompt.optional ? "Choose none" : "Confirm")}
+            {quick ? (
+              prompt.optional && <Act onClick={() => answer({ kind: "pick", ids: [] })}>{t(prompt.shown.length > 0 ? "table.findNothing" : "table.chooseNone")}</Act>
+            ) : selection.picks.length === 0 && prompt.optional && prompt.cancellable ? (
+              // While the cast can still be backed out of, choosing nothing is never the main answer nor Enter's.
+              <>
+                <Act onClick={() => answer({ kind: "pick", ids: [] })}>{t("table.chooseNone")}</Act>
+                <Act main disabled onClick={() => undefined}>
+                  {t("prompt.pick.confirm")}
+                </Act>
+              </>
+            ) : (
+              confirm(selection.picks.length === 0 && prompt.optional ? t("table.chooseNone") : t("prompt.pick.confirm"))
+            )}
           </>
         );
         break;
       }
       case "mana":
         body = (
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-2 text-[13px] text-muted">
-              Left to pay <ManaCost cost={prompt.cost} className="text-[18px]" />
+          <div className="play-line flex-wrap justify-end gap-x-6">
+            <span className="inline-flex items-center gap-2 text-[13px]">
+              <span className="opacity-60">{t("table.leftToPay")}</span> <ManaCost cost={prompt.cost} className="text-[18px]" />
             </span>
             {prompt.pool.map((color) => (
-              <button key={color} type="button" className={btn.secondary} onClick={() => answer({ kind: "mana", pool: color })} aria-label={`Spend ${color} from your pool`}>
-                <i className={`ms ms-cost ms-${color.toLowerCase()}`} aria-hidden /> from pool
-              </button>
+              <Act key={color} onClick={() => answer({ kind: "mana", pool: color })} label={t("table.spendPool", { color })}>
+                <i className={`ms ms-cost ms-${color.toLowerCase()}`} aria-hidden /> {t("table.fromPool")}
+              </Act>
             ))}
           </div>
         );
-        hint = prompt.payable.length > 0 ? "Tap a lit source on the table." : prompt.pool.length > 0 ? "Spend from your pool." : "Nothing left that can pay.";
+        hint = payBeat ? t("table.payBeat") : prompt.payable.length > 0 ? t("table.hint.tapSource") : prompt.pool.length > 0 ? t("table.hint.spendPool") : t("table.hint.cannotPay");
         actions = (
           <>
             {back}
-            <button type="button" className={btn.primary} onClick={() => answer({ kind: "mana", done: true })}>
+            {payBeat && onByHand && <Act onClick={onByHand}>{t("table.payByHand")}</Act>}
+            <Act main keys="Enter" onClick={() => answer({ kind: "mana", done: true })}>
               {t("prompt.mana.payAuto")}
-            </button>
+            </Act>
           </>
         );
         break;
       case "attackers": {
         const count = Object.keys(selection.attacks).length;
-        body = (
-          <div className="-mx-1 flex flex-nowrap items-center gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap [&>*]:flex-none">
-            {prompt.defenders.length > 1 && <span className="text-[13px] text-muted">Attack</span>}
-            {prompt.defenders.length > 1 &&
-              prompt.defenders.map((id) => (
-                <button key={id} type="button" aria-pressed={selection.defender === id} className={chip(selection.defender === id)} onClick={() => change({ defender: id })}>
+        const all = count === prompt.canAttack.length;
+        body =
+          prompt.defenders.length > 1 ? (
+            <div className="flex flex-wrap items-center justify-end gap-x-6">
+              <span className="play-caps opacity-50">{t("table.attack")}</span>
+              {prompt.defenders.map((id) => (
+                <Act key={id} pressed={selection.defender === id} onClick={() => change({ defender: id })}>
                   {label(id)}
-                </button>
+                </Act>
               ))}
-            <button
-              type="button"
-              className={btn.quiet}
-              onClick={() => change({ attacks: count === prompt.canAttack.length ? {} : Object.fromEntries(prompt.canAttack.map((id) => [id, selection.attacks[id] ?? selection.defender ?? prompt.defenders[0]])) })}
-            >
-              {count === prompt.canAttack.length ? t("prompt.attackers.clear") : t("prompt.attackers.attackAll")}
-            </button>
-          </div>
+            </div>
+          ) : null;
+        hint = count > 0 ? t("prompt.attackers.count", { count }) : t("table.hint.tapCreatures");
+        actions = (
+          <>
+            {prompt.canAttack.length > 0 && (
+              <Act onClick={() => change({ attacks: all ? {} : Object.fromEntries(prompt.canAttack.map((id) => [id, selection.attacks[id] ?? selection.defender ?? prompt.defenders[0]])) })}>{all ? t("prompt.attackers.clear") : t("prompt.attackers.attackAll")}</Act>
+            )}
+            {confirm(count === 0 ? t("prompt.attackers.noAttack") : t("table.attackWith", { count }))}
+          </>
         );
-        hint = "Tap your creatures.";
-        actions = confirm(count === 0 ? t("prompt.attackers.noAttack") : `Attack with ${count}`);
         break;
       }
       case "blockers": {
         const count = Object.keys(selection.blocks).length;
-        hint = selection.armed ? `Now tap the attacker ${label(selection.armed)} blocks.` : prompt.attackers.length > 1 ? "Tap a blocker, then the attacker it blocks." : "Tap a creature to block with it.";
-        actions = confirm(count === 0 ? t("prompt.blockers.noBlock") : `Block with ${count}`);
+        hint = selection.armed ? t("table.hint.blockArmed", { card: label(selection.armed) }) : prompt.attackers.length > 1 ? t("table.hint.blockTwoStep") : t("table.hint.blockOne");
+        actions = confirm(count === 0 ? t("prompt.blockers.noBlock") : t("table.blockWith", { count }));
         break;
       }
       case "order":
         body = (
-          <ol className="flex flex-col gap-1.5">
+          <ol className="play-list">
             {selection.order.map((id, index) => (
-              <li key={id} className="flex items-center gap-2 rounded-2xl border border-line bg-[color-mix(in_srgb,var(--text)_6%,var(--bg))] py-1 pr-1 pl-3.5">
-                <span className="font-mono text-[13px] text-muted">{index + 1}</span>
-                <span className="min-w-0 flex-1 truncate text-[14px]">{label(id)}</span>
-                <button type="button" className={stdIcon()} disabled={index === 0} onClick={() => change({ order: moveInOrder(selection.order, id, -1) })} aria-label={`Move ${label(id)} earlier`}>
+              <li key={id} className="play-line">
+                <span className="play-num w-5 flex-none text-[20px] opacity-60">{index + 1}</span>
+                <span className="min-w-0 flex-1 truncate">{label(id)}</span>
+                <button type="button" className="play-sign" disabled={index === 0} onClick={() => change({ order: moveInOrder(selection.order, id, -1) })} aria-label={t("table.moveEarlier", { card: label(id) })}>
                   <CaretUpIcon size={16} />
                 </button>
-                <button type="button" className={stdIcon()} disabled={index === selection.order.length - 1} onClick={() => change({ order: moveInOrder(selection.order, id, 1) })} aria-label={`Move ${label(id)} later`}>
+                <button type="button" className="play-sign" disabled={index === selection.order.length - 1} onClick={() => change({ order: moveInOrder(selection.order, id, 1) })} aria-label={t("table.moveLater", { card: label(id) })}>
                   <CaretDownIcon size={16} />
                 </button>
               </li>
@@ -283,37 +428,38 @@ export function PromptBar({ prompt, selection, change, answer, cancel, label, of
           </ol>
         );
         hint = t("prompt.order.hint");
-        actions = confirm("Confirm order");
+        actions = confirm(t("table.confirmOrder"));
         break;
       case "piles":
-        body = (
-          <div className="-mx-1 flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap [&>*]:flex-none">
+        hint = t("table.hint.pilesAbove");
+        actions = (
+          <>
             {prompt.piles.map((pile, index) => (
-              <button key={index} type="button" className={btn.secondary} onClick={() => answer({ kind: "piles", pile: index })}>
-                Pile {index + 1} <span className="font-mono text-muted">{pile.length}</span>
-              </button>
+              <Act key={index} main={index === 0} keys={index < 9 ? `${index + 1}` : undefined} onClick={() => answer({ kind: "piles", pile: index })}>
+                {t("table.pile", { number: index + 1, count: pile.length })}
+              </Act>
             ))}
-          </div>
+          </>
         );
-        hint = "The piles are shown above.";
         break;
       case "distribute": {
         const given = prompt.among.reduce((sum, id) => sum + (selection.amounts[id] ?? 0), 0);
         const left = prompt.total - given;
         body = (
-          <ul className="flex flex-col gap-1.5">
-            {prompt.among.map((id) => {
+          <ul className="play-list">
+            {prompt.among.map((id, index) => {
               const amount = selection.amounts[id] ?? 0;
+              const row = distributeRow(prompt, index);
               return (
-                <li key={id} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-[color-mix(in_srgb,var(--text)_6%,var(--bg))] py-1 pr-1 pl-3.5">
-                  <span className="min-w-0 truncate text-[14px]">{label(id)}</span>
-                  <Stepper value={amount} min={prompt.min} max={amount + left} onChange={(value) => change({ amounts: { ...selection.amounts, [id]: value } })} label={`for ${label(id)}`} />
+                <li key={id} className="play-line justify-between">
+                  <span className="min-w-0 truncate">{label(id)}</span>
+                  <Stepper value={amount} min={row.min} max={Math.min(row.max, amount + left)} onChange={(value) => change({ amounts: { ...selection.amounts, [id]: value } })} label={label(id)} />
                 </li>
               );
             })}
           </ul>
         );
-        hint = left === 0 ? `All ${prompt.total} given out.` : t("prompt.distribute.remaining", { left });
+        hint = left === 0 ? t("table.hint.allGiven", { total: prompt.total }) : t("prompt.distribute.remaining", { left });
         actions = (
           <>
             {back}
@@ -325,32 +471,76 @@ export function PromptBar({ prompt, selection, change, answer, cancel, label, of
     }
   }
 
+  const sourceName = source ? source.name || t("badge.faceDown") : null;
+  const words = prompt ? promptLines(prompt.text, source?.name) : null;
+  const rules = source ? oneLineRules(source.rulesText) : "";
+  const keys = keyLine && !narrow && !busy ? lineHints(prompt, ownTurn, autoPay) : [];
+
   return (
-    <section className={`play-panel flex min-h-[84px] max-h-full flex-col gap-2.5 px-4 py-3 ${busy ? "pointer-events-none opacity-55" : ""}`} aria-label="Your move" aria-live="polite" aria-busy={busy || undefined}>
-      {source && (
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="w-11 flex-none overflow-hidden rounded-md border border-line bg-surface-2">
-            {source.image ? <CardPicture url={source.image.normal} alt="" /> : <span className="block aspect-[5/7] w-full" />}
+    <section className="play-ask" data-narrow={narrow || undefined} data-keys={keyLine ? undefined : "off"} data-open={body ? "true" : undefined} aria-label={t("table.yourMove")} aria-live="polite" aria-busy={busy || undefined}>
+      {body && <div className="play-ask-body play-scroll">{body}</div>}
+      {/* The card the question is about: its picture, its name and one line of its text. A press opens it to read. */}
+      {source && sourceName && (
+        <button type="button" className="play-ask-source" onClick={() => onSource?.(source)} aria-label={t("table.source.open", { card: sourceName })}>
+          <span className="min-w-0">
+            <span className="play-caps block truncate">
+              <span className="opacity-55">{sourceTag || source.typeLine} · </span>
+              {sourceName}
+            </span>
+            {rules && (
+              <span className="play-ask-rules">
+                <ManaText text={rules} />
+              </span>
+            )}
           </span>
-          <div className="min-w-0">
-            <p className="truncate text-[14px] leading-tight font-semibold">{source.name || t("badge.faceDown")}</p>
-            <p className="truncate font-mono text-[10px] tracking-[0.12em] text-muted uppercase">{sourceTag || source.typeLine}</p>
-          </div>
-        </div>
+          {source.image && <span className="play-ask-thumb" style={artStrip(source, true)} />}
+        </button>
       )}
-      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-        <div className="min-w-[7.5rem] flex-1">
-          <p className={`text-[14px] leading-snug ${prompt ? "font-semibold" : "text-muted"}`}>{prompt ? prompt.text : waiting}</p>
-          {hint && <p className={`pt-0.5 text-[12px] text-muted ${body ? "max-sm:hidden" : ""}`}>{hint}</p>}
+      <div className="play-ask-row">
+        <div className="play-ask-text">
+          <p className="play-ask-title" style={prompt ? undefined : { opacity: 0.6 }}>
+            {words ? <ManaText text={words.title} /> : waiting}
+          </p>
+          {words?.rest && (
+            <p className="play-ask-detail">
+              <ManaText text={words.rest} />
+            </p>
+          )}
+          {!prompt && waitingNote && <p className="play-ask-detail">{waitingNote}</p>}
+          {hint && <p className="play-ask-detail">{hint}</p>}
           {error && (
-            <p role="alert" className="pt-1 text-[13px] text-danger">
+            <p role="alert" className="pt-0.5 text-[13px]" style={{ color: "var(--w-hot)" }}>
               {error}
             </p>
           )}
         </div>
-        {actions && <div className="flex flex-none items-center gap-2">{actions}</div>}
+        {actions && <div className="play-ask-answers">{actions}</div>}
+        {/* With nothing asked: Hold can be turned on for what comes, and a pass that runs on can be stopped. */}
+        {!prompt && (onStopPassing || onHold || onNudge) && (
+          <div className="play-ask-answers">
+            {onNudge && (
+              <Act disabled={nudgeResting} hint={t("nudge.action.hint", { player: nudgeName ?? "" })} onClick={onNudge}>
+                {t("nudge.action")}
+              </Act>
+            )}
+            {onHold && <HoldSwitch on={holding} onToggle={onHold} keys={!narrow} />}
+            {onStopPassing && (
+              <Act main keys="Esc" onClick={onStopPassing}>
+                {t("table.stopPassing")}
+              </Act>
+            )}
+          </div>
+        )}
       </div>
-      {body && <div className="play-scroll min-h-0">{body}</div>}
+      {keys.length > 0 && (
+        <p className="play-keys" aria-label={t("table.keys.label")}>
+          {keys.map((one) => (
+            <span key={one.hint}>
+              <kbd>{one.keys}</kbd> {t(`table.key.${one.hint}` as CopyKey)}
+            </span>
+          ))}
+        </p>
+      )}
     </section>
   );
 }

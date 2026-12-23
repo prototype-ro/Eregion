@@ -25,9 +25,16 @@ final class SameOriginFilter extends OncePerRequestFilter {
 	private static final Set<String> SAFE = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
 
 	private final List<String> allowedOrigins;
+	/** Origins that change while the API runs: the site's current tunnel address (see PublicSite). */
+	private final java.util.function.Predicate<String> alsoAllowed;
 
 	SameOriginFilter(List<String> allowedOrigins) {
+		this(allowedOrigins, origin -> false);
+	}
+
+	SameOriginFilter(List<String> allowedOrigins, java.util.function.Predicate<String> alsoAllowed) {
 		this.allowedOrigins = allowedOrigins;
+		this.alsoAllowed = alsoAllowed;
 	}
 
 	@Override
@@ -35,7 +42,7 @@ final class SameOriginFilter extends OncePerRequestFilter {
 			throws ServletException, IOException {
 		boolean usesCookie = SessionCookie.read(request) != null && request.getHeader("Authorization") == null;
 		String origin = request.getHeader("Origin");
-		if (usesCookie && !SAFE.contains(request.getMethod()) && (origin == null || !allowedOrigins.contains(origin))) {
+		if (usesCookie && !SAFE.contains(request.getMethod()) && (origin == null || !(allowedOrigins.contains(origin) || alsoAllowed.test(origin)))) {
 			response.setStatus(HttpStatus.FORBIDDEN.value());
 			response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
 			response.getWriter().write("{\"title\":\"Forbidden\",\"status\":403,\"detail\":\"Requests that change data must come from the Eregion site\"}");

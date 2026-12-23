@@ -5,7 +5,6 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,16 +31,17 @@ public class AccountService {
 	private final PasswordEncoder encoder;
 	private final Mailer mailer;
 	private final DeckRepository decks;
-	private final String publicUrl;
+	/** Where links in emails point: follows the site's tunnel address when it has one. */
+	private final io.eregion.config.PublicSite site;
 
 	public AccountService(UserRepository users, AuthTokenRepository links, PasswordEncoder encoder, Mailer mailer, DeckRepository decks,
-			@Value("${eregion.public-url:http://localhost:3000}") String publicUrl) {
+			io.eregion.config.PublicSite site) {
 		this.users = users;
 		this.links = links;
 		this.encoder = encoder;
 		this.mailer = mailer;
 		this.decks = decks;
-		this.publicUrl = publicUrl.replaceAll("/+$", "");
+		this.site = site;
 	}
 
 	// ---- email address ----
@@ -51,7 +51,7 @@ public class AccountService {
 		links.replace(user.id(), VERIFY, AuthTokens.hash(secret), Instant.now().plus(VERIFY_TTL));
 		mailer.send(user.email(), "Confirm your email for Eregion",
 				"Hi " + user.displayName() + ",\n\nConfirm that this is your email address to be able to share decks:\n\n"
-						+ publicUrl + "/verify-email?token=" + secret + "\n\nThe link works for 3 days. If you did not create an account, ignore this message.\n");
+						+ site.url() + "/verify-email?token=" + secret + "\n\nThe link works for 3 days. If you did not create an account, ignore this message.\n");
 	}
 
 	@Transactional
@@ -77,7 +77,7 @@ public class AccountService {
 			String secret = AuthTokens.newSecret();
 			links.replace(user.id(), RESET, AuthTokens.hash(secret), Instant.now().plus(RESET_TTL));
 			mailer.send(user.email(), "Reset your Eregion password",
-					"Hi " + user.displayName() + ",\n\nChoose a new password here:\n\n" + publicUrl + "/reset-password?token=" + secret
+					"Hi " + user.displayName() + ",\n\nChoose a new password here:\n\n" + site.url() + "/reset-password?token=" + secret
 							+ "\n\nThe link works once, for 1 hour. If you did not ask for this, ignore this message: your password has not changed.\n");
 		});
 	}

@@ -9,13 +9,15 @@
  * stack are held up to the camera instead of lying on the table, so they stay readable in every view.
  */
 
+import type { CastHold } from "@/lib/play/castHold";
 import * as THREE from "three";
 import { indexState, matchMoves, originOf, type Placed } from "@/lib/play/diff";
+import { emptyReflow, holdsDone, planReflow, remember, type ReflowState } from "@/lib/play/reflow";
 import { planHand } from "@/lib/play/layout";
 import type { GameObject, ObjectId, SeatId, TableState } from "@/lib/play/protocol";
-import type { TableView } from "@/lib/play/views";
+import { showsOwnHand, type TableView } from "@/lib/play/views";
 import { attackRow, CARD_RATIO, FIELD_W, MAT_D, MAT_W, matToTable, PILE_S, planMat, seatSpots, seatTurn, seatViewBox, tableRadius, tableToMat, type MatPlan, type SeatSpot, type ZoneKey } from "@/lib/play/tableWorld";
-import { ACCENT_TINT, INK, isScryfall, TextureBank, tierUrl } from "./textures";
+import { ACCENT_TINT, dressFace, INK, TextureBank } from "./textures";
 
 export interface StageArrow {
   /** An object id or a seat id. */
@@ -36,6 +38,24 @@ export interface StageUi {
   arrows: StageArrow[];
   /** The card under the pointer. */
   raised: ObjectId | null;
+  // What the painted battlefield adds for the way the table asks (lib/play/actions.ts). Optional: the overview ignores them.
+  /** A card lifted out of the hand to the casting spot, waiting for Cast or Cancel, and where that spot is. */
+  lifted?: { id: ObjectId; x: number; y: number; w: number } | null;
+  /** Cards held a little above the rest of the hand (chosen to discard). */
+  handUp?: ReadonlySet<ObjectId>;
+  /** The hand is shown elsewhere (the mulligan screen): not drawn. */
+  hideHand?: boolean;
+  /** The top of the stack in the spotlight between the rows: its centre and width; the rest of the stack lies behind it. */
+  spot?: { x: number; y: number; w: number } | null;
+  /** How much the board darkens, 0 to 1, besides what it does by itself. */
+  boardDim?: number;
+  /** Tokens lying under the top token of a pile: the top token's id to the others'. */
+  piles?: ReadonlyMap<ObjectId, readonly ObjectId[]>;
+  /**
+   * While the player casts or pays: how a card dropped on the field is held (lib/play/castHold.ts), the player's
+   * permanents it must keep off and those that can pay now, and the screen place for the modes that have one.
+   */
+  held?: { mode: CastHold; size: number; ids: ReadonlySet<ObjectId>; lit: ReadonlySet<ObjectId>; fixed: { x: number; y: number; w: number } | null; floor?: number | null } | null;
 }
 
 export type { TableView };
@@ -175,6 +195,8 @@ class CardView {
   shadowOn = true;
   pickable = false;
   dying = false;
+  /** When it left the table (seconds, performance clock): its slot is held until it has faded. */
+  leftAt: number | null = null;
   held = false;
   textureKey = "";
   imageOf = "";
@@ -491,8 +513,22 @@ export class TableStage {
 
   // ---- The scene ----
 
+  /** The card under the pointer as the pointer itself told it (setRaised); undefined until it ever did. */
+  private ownRaised: ObjectId | null | undefined = undefined;
+
+  /**
+   * The card under the pointer, or none: told by the pointer, outside React. This older drawing lays its scene out
+   * again for it, as it always did for a hover; the table above it no longer renders.
+   */
+  setRaised(id: ObjectId | null): void {
+    if (this.disposed || id === this.ownRaised) return;
+    this.ownRaised = id;
+    if (this.scene && this.scene.ui.raised !== id) this.setScene(this.scene);
+  }
+
   setScene(scene: StageScene): void {
     if (this.disposed) return;
+    if (this.ownRaised !== undefined && scene.ui.raised !== this.ownRaised) scene = { ...scene, ui: { ...scene.ui, raised: this.ownRaised } };
     const first = this.scene === null;
     const before = this.scene?.state ?? null;
     const stateChanged = before !== scene.state;
@@ -591,13 +627,20 @@ export class TableStage {
       };
     };
 
+    // The viewer's own hand is held up face up only at their own table. Everywhere else (another player's table, all
+    // the tables at once) every hand, their own included, is sleeve backs at its seat: no face of a hand is drawn.
+    const ownHandUp = showsOwnHand(scene.view, state, scene.you);
     this.plans = new Map();
+    let moved: Map<ObjectId, ObjectId> | undefined;
     const inUse = new Set<string>();
     for (const spot of spots) {
       const data = state.seats[spot.index];
       if (!data) continue;
       const mine = data.id === scene.you;
-      const plan = planMat({ battlefield: data.battlefield, command: data.command, graveyardCount: data.graveyard.length, exileCount: data.exile.length, libraryCount: data.libraryCount, handBacks: mine && data.hand ? 0 : data.handCount, stepping: ui.attacking, away });
+      // A card leaving the battlefield keeps its slot while it fades or flies to its pile (lib/play/reflow.ts); the mat
+      // closes up once after.
+      const held = this.holdSlots(data.id, data.battlefield, stateChanged ? (moved ??= matchMoves(this.index, indexState(state))) : null);
+      const plan = planMat({ battlefield: held.arrange, command: data.command, graveyardCount: data.graveyard.length, exileCount: data.exile.length, libraryCount: data.libraryCount, handBacks: mine && data.hand && ownHandUp ? 0 : data.handCount, stepping: ui.attacking, away, keepOrder: held.keepOrder });
       this.plans.set(spot.index, plan);
       const turn = seatTurn(spot);
       const objects = new Map(data.battlefield.map((object) => [object.id, object]));
@@ -657,7 +700,7 @@ export class TableStage {
     }
 
     this.placeHeld(desired, glowOf, dimOf);
-    for (const seat of state.seats) for (const object of [...(seat.hand ?? []), ...state.stack]) if (object.image) inUse.add(object.image.normal);
+    for (const seat of state.seats) for (const object of [...(seat.id === scene.you ? (seat.hand ?? []) : []), ...state.stack]) if (object.image) inUse.add(object.image.normal);
 
     // Reconcile: keep the same card through an id change, fly new cards in from where they came, let the rest go.
     const index = stateChanged ? indexState(state) : this.index;
@@ -665,6 +708,11 @@ export class TableStage {
       for (const [to, from] of matchMoves(this.index, index)) {
         const view = this.views.get(from);
         if (view && !this.views.has(to)) {
+          // A card flying off the battlefield to a pile: its slot is held until it gets there.
+          if (this.index.get(from)?.zone === "battlefield" && index.get(to)?.zone !== "battlefield") {
+            view.leftAt = performance.now() / 1000;
+            this.departed.set(from, view);
+          }
           this.views.delete(from);
           view.id = to;
           this.views.set(to, view);
@@ -690,6 +738,7 @@ export class TableStage {
       if (desired.has(id)) continue;
       this.views.delete(id);
       view.dying = true;
+      view.leftAt = performance.now() / 1000;
       view.pickable = false;
       view.tOpacity = 0;
       view.tGlow = 0;
@@ -733,6 +782,33 @@ export class TableStage {
     this.requestFrame();
   }
 
+  /** Each seat's held slots and what its battlefield was last laid out as (lib/play/reflow.ts). */
+  private readonly reflows = new Map<SeatId, { state: ReflowState; before: readonly GameObject[] }>();
+  /** Cards that flew off a battlefield to a pile, by the id they had there, until their slot is let go. */
+  private readonly departed = new Map<ObjectId, CardView>();
+  private readonly exitOf = (id: ObjectId): { started: number | null; done: boolean } => {
+    const flying = this.departed.get(id);
+    if (flying) {
+      const gone = this.views.get(flying.id) !== flying && !this.leaving.includes(flying);
+      const done = gone || flying.pos.distanceTo(flying.tPos) < 0.05;
+      if (done) this.departed.delete(id);
+      return { started: flying.leftAt, done };
+    }
+    const view = this.leaving.find((each) => each.id === id);
+    if (view) return { started: view.leftAt, done: view.opacity <= 0.05 };
+    return this.views.has(id) ? { started: null, done: false } : { started: null, done: true };
+  };
+  private holdSlots(seat: SeatId, battlefield: GameObject[], moves: Map<ObjectId, ObjectId> | null): { arrange: GameObject[]; keepOrder: boolean } {
+    const last = this.reflows.get(seat) ?? { state: emptyReflow(), before: [] };
+    const movedTo = new Map<ObjectId, ObjectId>();
+    if (moves) for (const [to, from] of moves) movedTo.set(from, to);
+    const plan = planReflow(last.state, { before: last.before, after: battlefield, now: performance.now() / 1000, movedTo, exit: this.exitOf, calm: this.reduced });
+    // The mat has no room past its rows: what arrives while holding comes last in its lane, and joins the reflow.
+    const arrange = [...plan.arrange, ...plan.late];
+    this.reflows.set(seat, { state: remember(plan.state, arrange.map((object) => object.id)), before: battlefield });
+    return { arrange, keepOrder: plan.keepOrder };
+  }
+
   private find(state: TableState, id: ObjectId): GameObject | null {
     for (const seat of state.seats) {
       const found = seat.battlefield.find((object) => object.id === id);
@@ -771,7 +847,8 @@ export class TableStage {
     const none = { chip: null, chipStrong: false, chipPos: null, chipScale: 1 };
     const perPx = this.heldPerPx();
     const mine = state.seats.find((seat) => seat.id === scene.you);
-    if (mine?.hand) {
+    // Only at the viewer's own table: over all the tables, or at another player's, their cards are not shown.
+    if (mine?.hand && showsOwnHand(scene.view, state, scene.you)) {
       for (const [order, slot] of planHand(mine.hand.map((card) => card.id), scene.width, scene.height, ui.raised).entries()) {
         desired.set(slot.id, {
           // A raised card keeps its place in the fan's order, so it never covers the middle of its neighbour.
@@ -835,72 +912,7 @@ export class TableStage {
   }
 
   private face(view: CardView, want: Desired, dpr: number): void {
-    const material = view.front.material;
-    const object = want.face;
-    if (!want.visible) return;
-    if (!object) {
-      // A hidden card shows its owner's sleeve; Eregion's own back until that is loaded, and when there is none.
-      const key = `back:${want.sleeve ?? ""}`;
-      if (view.textureKey !== key) {
-        view.textureKey = key;
-        view.imageOf = "";
-        material.map = this.bank.back();
-        material.needsUpdate = true;
-        if (want.sleeve) {
-          this.bank.sleeve(want.sleeve, (texture) => {
-            if (view.textureKey !== key || !texture) return;
-            material.map = texture;
-            material.needsUpdate = true;
-            this.requestFrame();
-          });
-        }
-      }
-      return;
-    }
-    if (!object.image) {
-      const key = `frame:${object.name}:${object.rulesText}:${object.power}/${object.toughness}`;
-      if (view.textureKey !== key) {
-        view.textureKey = key;
-        view.imageOf = "";
-        material.map = this.bank.frame(object, true);
-        material.needsUpdate = true;
-      }
-      return;
-    }
-    if (!isScryfall(object.image.normal)) {
-      // A player's own art: one size, fitted to the card by the bank.
-      const key = `custom:${object.image.normal}:${object.name}`;
-      if (view.textureKey === key) return;
-      view.textureKey = key;
-      view.imageOf = object.image.normal;
-      material.map = this.bank.frame(object, false);
-      material.needsUpdate = true;
-      this.bank.custom(object, object.image.normal, (texture) => {
-        if (view.textureKey !== key) return;
-        material.map = texture ?? this.bank.frame(object, true);
-        material.needsUpdate = true;
-        this.requestFrame();
-      });
-      return;
-    }
-    const wantsNormal = want.px * dpr > 150;
-    const url = tierUrl(object.image.normal, wantsNormal ? "normal" : "small");
-    const normalUrl = object.image.normal;
-    // The larger picture of the same card is never traded back for the smaller one.
-    if (view.textureKey === url || (view.textureKey === normalUrl && view.imageOf === normalUrl)) return;
-    const sameCard = view.imageOf === normalUrl;
-    view.textureKey = url;
-    view.imageOf = normalUrl;
-    if (!sameCard) {
-      material.map = this.bank.frame(object, false);
-      material.needsUpdate = true;
-    }
-    this.bank.image(url, (texture) => {
-      if (view.textureKey !== url) return;
-      material.map = texture ?? this.bank.frame(object, true);
-      material.needsUpdate = true;
-      this.requestFrame();
-    });
+    if (want.visible) dressFace(this.bank, view, view.front.material, want, dpr, () => this.requestFrame());
   }
 
   private setChip(view: CardView, want: Desired): void {
@@ -1137,6 +1149,17 @@ export class TableStage {
     const quick = snap ? 1 : 1 - Math.exp(-dt * 16);
     let moving = false;
 
+    // Slots held while cards left: once every one has faded or reached its pile, lay the mats out again, the one reflow.
+    let holding = false;
+    for (const [, reflow] of this.reflows) if (reflow.state.holds.size > 0) holding = true;
+    if (holding) {
+      const now = performance.now() / 1000;
+      let done = true;
+      for (const [, reflow] of this.reflows) if (reflow.state.holds.size > 0 && !holdsDone(reflow.state.holds, now, this.exitOf, this.reduced)) done = false;
+      if (done) this.setScene(this.scene);
+      else moving = true;
+    } else if (this.departed.size > 0) this.departed.clear();
+
     // The camera first: what is held up to it follows at once.
     const want = this.wanted();
     const fly = snap ? 1 : 1 - Math.exp(-dt * 5.5);
@@ -1341,7 +1364,8 @@ export class TableStage {
   }
 }
 
-function chipText(object: GameObject): { text: string; strong: boolean } | null {
+/** What a card says beside itself on the table: power and toughness or loyalty, counters, damage. */
+export function chipText(object: GameObject): { text: string; strong: boolean } | null {
   const parts: string[] = [];
   if (object.power !== null && object.toughness !== null) parts.push(`${object.power}/${object.toughness}`);
   else if (object.loyalty !== null) parts.push(object.loyalty);

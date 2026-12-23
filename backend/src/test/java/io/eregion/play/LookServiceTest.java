@@ -78,7 +78,7 @@ class LookServiceTest extends PostgresTest {
 	@BeforeAll
 	static void wireAll() {
 		LobbyServiceTest.wire();
-		lobbies = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), PlayTickets.off());
+		lobbies = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), PlayTickets.off(), new io.eregion.deck.DeckRepository(jdbc, new org.springframework.jdbc.core.JdbcTemplate(dataSource)));
 		looks = looks("", 100);
 	}
 
@@ -160,7 +160,7 @@ class LookServiceTest extends PostgresTest {
 	@Test
 	void aPlayerKeepsAtMostFortyButAnAdminIsNotHeldToIt() throws IOException {
 		String email = "looks-admin-" + UUID.randomUUID() + "@example.com";
-		UUID admin = jdbc.sql("INSERT INTO users (email, password_hash, display_name) VALUES (:e, 'x', 'Admin') RETURNING id").param("e", email)
+		UUID admin = jdbc.sql("INSERT INTO users (email, password_hash, display_name, email_verified) VALUES (:e, 'x', 'Admin', true) RETURNING id").param("e", email)
 				.query(UUID.class).single();
 		for (UUID who : new UUID[] { owner, admin }) {
 			jdbc.sql("""
@@ -251,9 +251,11 @@ class LookServiceTest extends PostgresTest {
 		assertThat(seatOf(code, mate).playmat()).isNull();
 
 		inTx(() -> lobbies.start(code, owner, new StartRequest("xmage", "room-1")));
-		DeckExport export = inTx(() -> lobbies.decks(code, mate)).get(0);
+		DeckExport export = inTx(() -> lobbies.decks(code, owner)).get(0);
 		assertThat(export.sleeve()).isEqualTo(url(deckSleeve));
 		assertThat(export.playmat()).isEqualTo(url(defaultPlaymat));
+		assertThat(inTx(() -> lobbies.decks(code, mate))).as("a tablemate gets their own deck only; the owner's look is on the lobby's seat")
+				.extracting(DeckExport::seat).containsExactly(1);
 		DeckExport forBridge = inTx(() -> lobbies.bridgeLobby(code)).decks().get(0);
 		assertThat(forBridge.sleeve()).isEqualTo(url(deckSleeve));
 		assertThat(inTx(() -> lobbies.bridgeLobby(code)).lobby().seats().get(0).playmat()).isEqualTo(url(defaultPlaymat));

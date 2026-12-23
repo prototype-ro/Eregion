@@ -81,4 +81,12 @@ class ImageRegistryTest {
         assertFalse(images.seatHasName("0", "Island"));
         assertNull(images.imageFor("0", "other", "Island", "DOM", "1"));
     }
+
+    @Test
+    void aDeckLineWithoutAPictureGivesNoImage() {
+        ImageRegistry images = new ImageRegistry();
+        images.addDeck("0", List.of(new ImageRegistry.Entry("Forest", "DOM", "266", "dom", "266", null, null, null, false, 0)));
+        assertNull(images.imageFor("0", "card", "Forest", "DOM", "266"), "image null, never a CardImage with normal null");
+        assertNull(images.peek("0", "Forest", "DOM", "266"));
+    }
 }

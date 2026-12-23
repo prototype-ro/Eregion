@@ -102,6 +102,11 @@ public class RateLimits {
 		check("save:" + user, properties.savePerUserMinute(), MINUTE, "saves");
 	}
 
+	/** Autosave keeping a draft. Counted apart from saves, at the same pace, so it never uses up the saves a person makes. */
+	public void draft(UUID user) {
+		check("draft:" + user, properties.savePerUserMinute(), MINUTE, "draft saves");
+	}
+
 	public void report(UUID user) {
 		check("report:" + user, properties.reportPerUserHour(), HOUR, "reports");
 	}

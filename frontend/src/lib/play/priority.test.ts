@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Prompt } from "./protocol.ts";
-import { AUTO_PASS_KEY, STOPS_KEY, isManaOnly, loadAutoPass, loadStops, playableCount, shouldAutoPass, stepKey, storeAutoPass, storeStops } from "./priority.ts";
-
-const priority: Prompt = { id: "p1", kind: "priority", text: "", source: null, cancellable: false, canPass: true, passUntil: ["nextStep", "stackEmpty", "endOfTurn", "myTurn"] };
-const pick: Prompt = { id: "p1", kind: "pick", text: "", source: null, cancellable: false, min: 1, max: 1, objects: [], seats: [], optional: false, shown: [] };
+import * as priorityModule from "./priority.ts";
+import { inCombat, isManaOnly, onlyFreeMana, playableCount, playableSplit, stepKey } from "./priority.ts";
 
 test("steps from XMage, the mock and phase-only fallbacks get one key", () => {
   assert.equal(stepKey("Upkeep"), "upkeep");
@@ -25,38 +22,27 @@ test("steps from XMage, the mock and phase-only fallbacks get one key", () => {
   assert.equal(stepKey("Something new"), null);
 });
 
-test("auto pass defaults on and is remembered per device", () => {
-  assert.equal(loadAutoPass(null), true);
-  assert.equal(loadAutoPass(storeAutoPass(true)), true);
-  assert.equal(loadAutoPass(storeAutoPass(false)), false);
-  assert.equal(AUTO_PASS_KEY, "eregion.play.autoPass");
+test("the table has no auto-pass of its own: the bridge decides when a player is asked", () => {
+  for (const gone of ["shouldAutoPass", "loadAutoPass", "storeAutoPass", "AUTO_PASS_KEY", "loadStops", "storeStops", "STOPS_KEY", "STOP_STEPS", "STEP_STRIP"]) assert.equal(gone in priorityModule, false, gone);
 });
 
-test("stops survive storage, drop unknown steps and survive broken storage", () => {
-  assert.deepEqual(loadStops(null), []);
-  assert.deepEqual(loadStops("not json"), []);
-  assert.deepEqual(loadStops(JSON.stringify(["upkeep", "bogus", "endStep", "upkeep"])), ["upkeep", "endStep"]);
-  assert.deepEqual(loadStops(storeStops(["endStep", "upkeep"])), ["upkeep", "endStep"]);
-  assert.equal(STOPS_KEY, "eregion.play.stops");
+test("combat is told from the phase, or from the step when the phase is missing", () => {
+  assert.equal(inCombat({ phase: "combat", step: "Declare Attackers" }), true);
+  assert.equal(inCombat({ phase: null, step: "Combat Damage" }), true);
+  assert.equal(inCombat({ phase: "main1", step: "Precombat Main" }), false);
+  assert.equal(inCombat({ phase: "ending", step: "End Turn" }), false);
+  assert.equal(inCombat(null), false);
 });
 
-test("priority with nothing to play auto-passes unless it is a stop or auto pass is off", () => {
-  const base = { prompt: priority, playable: 0, step: "main1" as const, stops: [], enabled: true };
-  assert.equal(shouldAutoPass(base), true);
-  assert.equal(shouldAutoPass({ ...base, playable: 1 }), false);
-  assert.equal(shouldAutoPass({ ...base, stops: ["main1"] }), false);
-  assert.equal(shouldAutoPass({ ...base, enabled: false }), false);
-  assert.equal(shouldAutoPass({ ...base, prompt: pick }), false);
-  assert.equal(shouldAutoPass({ ...base, prompt: null }), false);
-  assert.equal(shouldAutoPass({ ...base, step: null }), true);
-});
-
-test("an opponent's empty turn skips empty steps with an instant held, but stops at the end step and on the stack", () => {
-  const base = { prompt: priority, playable: 1, step: "main1" as const, stops: [], enabled: true, opponentQuiet: true };
-  assert.equal(shouldAutoPass(base), true);
-  assert.equal(shouldAutoPass({ ...base, step: "endStep" }), false);
-  assert.equal(shouldAutoPass({ ...base, opponentQuiet: false }), false);
-  assert.equal(shouldAutoPass({ ...base, stops: ["main1"] }), false);
+test("cards and abilities are counted apart, mana sources in neither", () => {
+  const split = playableSplit([
+    { object: { canAct: true, typeLine: "Instant", rulesText: "Deal 3 damage to any target." }, zone: "hand" },
+    { object: { canAct: true, typeLine: "Legendary Creature", rulesText: "Flying" }, zone: "command" },
+    { object: { canAct: true, typeLine: "Land", rulesText: "{T}: Add {C}.\n{1}: This land becomes a 2/2 creature until end of turn." }, zone: "battlefield" },
+    { object: { canAct: true, typeLine: "Basic Land — Mountain", rulesText: "" }, zone: "battlefield" },
+    { object: { canAct: false, typeLine: "Instant", rulesText: "" }, zone: "hand" },
+  ]);
+  assert.deepEqual(split, { cards: 2, abilities: 1 });
 });
 
 test("only mana abilities on the battlefield do not count as something to do", () => {
@@ -69,6 +55,25 @@ test("only mana abilities on the battlefield do not count as something to do", (
   assert.equal(isManaOnly(mountain, "hand"), false);
   assert.equal(isManaOnly(fetchLand, "battlefield"), false);
   assert.equal(isManaOnly(bolt, "hand"), false);
+  // A mana ability with a real cost is a play in response (sacrifice for death triggers, CR 605.3a).
+  assert.equal(isManaOnly({ typeLine: "Artifact", rulesText: "Sacrifice a creature: Add {C}{C}." }, "battlefield"), false);
+  assert.equal(isManaOnly({ typeLine: "Token Artifact — Treasure", rulesText: "{T}, Sacrifice this artifact: Add one mana of any color." }, "battlefield"), false);
+  assert.equal(isManaOnly({ typeLine: "Land", rulesText: "{T}, Pay 1 life: Add {W} or {B}." }, "battlefield"), false);
+  assert.equal(isManaOnly({ typeLine: "Artifact", rulesText: "{T}: Add {C}{C}." }, "battlefield"), true);
   assert.equal(playableCount([{ object: mountain, zone: "battlefield" }, { object: solRing, zone: "battlefield" }]), 0);
   assert.equal(playableCount([{ object: mountain, zone: "battlefield" }, { object: bolt, zone: "hand" }, { object: fetchLand, zone: "battlefield" }]), 2);
+});
+
+test("a click does not float mana: permanents whose only uses are free mana abilities", () => {
+  const land = (rulesText: string, actions?: { label: string }[]) => ({ typeLine: "Basic Land - Plains", rulesText, actions });
+  assert.equal(onlyFreeMana(land("{T}: Add {W}.", [{ label: "{T}: Add {W}." }]), "battlefield"), true);
+  assert.equal(onlyFreeMana(land("{T}: Add {W}."), "battlefield"), true);
+  // The engine's labels are cut at 50 characters, after the cost.
+  assert.equal(onlyFreeMana({ typeLine: "Land", rulesText: "", actions: [{ label: "{T}: Add one mana of any color in your commander'..." }] }, "battlefield"), true);
+  // In the hand it is a land drop, not a mana ability.
+  assert.equal(onlyFreeMana(land("{T}: Add {W}."), "hand"), false);
+  // A land with another ability, a sacrifice for mana, a creature with a real ability: the click still acts.
+  assert.equal(onlyFreeMana({ typeLine: "Land", rulesText: "", actions: [{ label: "{T}: Add {C}." }, { label: "{2}, {T}: Draw a card." }] }, "battlefield"), false);
+  assert.equal(onlyFreeMana({ typeLine: "Artifact - Treasure", rulesText: "", actions: [{ label: "{T}, Sacrifice this artifact: Add one mana of any color." }] }, "battlefield"), false);
+  assert.equal(onlyFreeMana({ typeLine: "Creature", rulesText: "{T}: Create X 1/1 red Goblin creature tokens." }, "battlefield"), false);
 });

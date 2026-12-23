@@ -16,9 +16,10 @@
  */
 
 import { canPay, formatCost, helpsPay, isPaid, maxX, parseCost, payOne, type Cost } from "./cost.ts";
-import { MOCK_COMMANDERS, mockCard } from "./mockCards.ts";
+import { MOCK_CARDS, MOCK_COMMANDERS, mockCard } from "./mockCards.ts";
 import { samplePlaymat, sampleProxy, sampleSleeve } from "./sampleLooks.ts";
-import type { Answer, ClientMessage, CombatGroup, GameObject, ManaColor, ObjectId, PassUntil, Phase, Prompt, PromptBody, Seat, SeatId, ServerMessage, TableState } from "./protocol.ts";
+import { annotateManual, type MockManualLevel } from "./mockManual.ts";
+import type { Answer, ClientMessage, CombatGroup, GameObject, ManaColor, ManualAction, ManualKey, ManualStatus, SeatManualKey, ObjectId, PassUntil, Phase, Prompt, PromptBody, PromptFlow, Seat, SeatId, ServerMessage, TableState } from "./protocol.ts";
 
 export interface MockOptions {
   /** 2 to 8. */
@@ -28,10 +29,17 @@ export interface MockOptions {
   setup?: "developed" | "fresh";
   /** Extra permanents for every seat on a developed table, to try a crowded board. */
   crowd?: number;
+  /**
+   * After the local seat casts a spell it gets priority with that spell on the stack, as a real engine gives it, so
+   * spells can be answered with spells and the stack grows. Off, a spell resolves as soon as it is paid for.
+   */
+  respond?: boolean;
   /** The local seat's name. */
   youName?: string;
   /** The local seat's own sleeve and playmat, in place of the sample ones. */
   youLook?: { sleeve: string | null; playmat: string | null };
+  /** Manual mode: the table's rule level (absent: strict, nothing by hand). The other players allow everything asked of them, except the third seat, who refuses. */
+  manual?: MockManualLevel;
 }
 
 type Reply = { answer: Answer } | { cancel: true };
@@ -112,6 +120,8 @@ const isCreature = (object: GameObject) => isType(object, "Creature");
 const hasKeyword = (object: GameObject, keyword: string) => new RegExp(`(^|\\n|, )${keyword}`, "i").test(object.rulesText);
 const strength = (object: GameObject) => Number(object.power ?? 0) || 0;
 const toughness = (object: GameObject) => Number(object.toughness ?? 0) || 0;
+/** A printed power or toughness as the protocol's base value: null when it is not a number ("*"). */
+const printed = (value: string | null) => (value !== null && /^-?\d+$/.test(value) ? value : null);
 
 /** What a permanent adds when tapped for mana, or nothing when it is not a mana source. */
 export function produces(object: GameObject): ManaColor[] {
@@ -127,6 +137,7 @@ export class MockGame {
   private readonly seats: SeatModel[] = [];
   private readonly developed: boolean;
   private readonly crowd: number;
+  private readonly respond: boolean;
   private stack: GameObject[] = []; // last is the top
   private combat: CombatGroup[] = [];
   /** Pregame until every seat has kept a hand. */
@@ -134,7 +145,13 @@ export class MockGame {
   /** The turn number the first turn continues from: a developed table opens a few turns in. */
   private startTurn = 0;
   /** A long pass the local seat asked for, until it runs out or a real decision ends it. */
+  /** When the local seat last nudged another (a nudge is taken once every 20 s). */
+  private nudgedAt = -Infinity;
   private autoPass: PassUntil | null = null;
+  /** Where the long pass was asked for: "next main" means a main phase other than this one. */
+  private autoPassFrom = "";
+  /** Hold: the local seat asked to be asked at every chance to act. Off again at its own first main phase. */
+  private hold = false;
   /** The id of the prompt answered last, for errors about that answer. */
   private answered: string | null = null;
   private turn = 0;
@@ -146,6 +163,7 @@ export class MockGame {
   private ids = 0;
   private prompts = 0;
   private stateSeq = 0;
+  private readonly manualLevel: MockManualLevel | null;
   private logSeq = 0;
   private lastState = "";
   private out: ServerMessage[] = [];
@@ -162,6 +180,8 @@ export class MockGame {
     this.random = mulberry32(options.seed ?? 7);
     this.developed = (options.setup ?? "developed") === "developed";
     this.crowd = options.crowd ?? 0;
+    this.respond = options.respond ?? false;
+    this.manualLevel = options.manual ?? null;
     for (let index = 0; index < count; index += 1) {
       this.seats.push({
         // The lobby seat number, as the protocol says.
@@ -216,8 +236,52 @@ export class MockGame {
     if (!this.started) return [];
     if (message.t === "resync") return this.resync();
     if (this.over) return [];
+    // Liveness ("Limits, liveness and lost games"): a beat is answered with a beat. Nobody else sits at the practice
+    // table to be nudged, or to nudge: the nudge is refused quietly, as the bridge refuses one it does not take.
+    if (message.t === "beat") {
+      this.out.push({ t: "beat" });
+      return this.flush();
+    }
+    if (message.t === "nudge") {
+      const seat = this.seats.find((one) => one.id === message.seat);
+      const now = Date.now();
+      // As the bridge: not about oneself, and at most once every 20 s; otherwise everyone reads that it happened.
+      if (!seat || seat.id === this.me.id || now - this.nudgedAt < 20_000) this.out.push({ t: "error", code: "nudge_refused", message: !seat || seat.id === this.me.id ? "You cannot nudge that seat." : "You nudged a moment ago. Wait a little." });
+      else {
+        this.nudgedAt = now;
+        this.log(`${this.me.name} nudges ${seat.name}.`, this.me.id);
+      }
+      return this.flush();
+    }
     if (message.t === "undo") {
       this.out.push({ t: "error", code: "undo_refused", message: "There is nothing to undo here." });
+      return this.flush();
+    }
+    if (message.t === "stopPassing") {
+      this.autoPass = null;
+      return this.flush();
+    }
+    // An older table's switch: accepted and ignored, as the bridge does. When a seat is asked is decided here.
+    if ((message as { t: string }).t === "autoPass") return this.flush();
+    // Hold: asked at every chance from now on (the end step of every turn, a stack the seat cannot answer).
+    if (message.t === "flow") {
+      this.hold = !!message.hold;
+      // Turning it on ends a long pass under way; the answer is the state the seat now has.
+      if (this.hold) this.autoPass = null;
+      this.out.push({ t: "flow", hold: this.hold });
+      // Turning it off passes a question that was open only because of it.
+      if (!this.hold && this.open?.kind === "priority" && this.open.flow === "held") {
+        this.out.push({ t: "prompt", prompt: null });
+        this.run({ answer: { kind: "pass" } });
+      }
+      return this.flush();
+    }
+    // The practice table never pays by itself, so the switch has nothing to change here.
+    if (message.t === "autoPay") return this.flush();
+    // Holding priority is the engine's business; the mock always gives priority back after a cast anyway.
+    if (message.t === "hold") return this.flush();
+    if (message.t === "rollback") {
+      this.out.push({ t: "error", code: "rollback_refused", message: "The practice table cannot roll back." });
       return this.flush();
     }
     if (message.t === "concede") {
@@ -234,6 +298,11 @@ export class MockGame {
       }
       this.emit();
       this.run(undefined, true);
+      return this.flush();
+    }
+    // manual: actions by hand (lib/play/mockManual.ts), beside the questions.
+    if (message.t === "manual") {
+      this.manualAction(message.id ?? `m${this.logSeq}`, message.action);
       return this.flush();
     }
     if (!this.open || message.id !== this.open.id) {
@@ -267,8 +336,9 @@ export class MockGame {
       graveyard: seat.graveyard.map(view),
       exile: seat.exile.map(view),
       command: seat.command.map(view),
+      pregame: this.playing || this.over ? null : (this.pregame.get(seat.id) ?? { state: "deciding" as const, mulligans: 0 }),
     }));
-    return {
+    const state: TableState = {
       stage: this.over ? "over" : this.playing ? "playing" : "pregame",
       turn: this.playing ? this.turn : 0,
       phase: this.playing ? this.phase : null,
@@ -278,8 +348,242 @@ export class MockGame {
       seats,
       stack: [...this.stack].reverse().map(view),
       combat: this.combat.map((group) => ({ ...group, blockers: [...group.blockers] })),
+      startingSeat: this.playing ? null : this.seats[this.active].id,
     };
+    return this.manualLevel ? annotateManual(state, this.you, this.manualLevel) : state;
   }
+
+  // ---- Manual mode: actions by hand, checked against what the local seat was last shown ----
+
+  private manualAction(id: string, action: ManualAction): void {
+    const status = (status: ManualStatus, message?: string): void => void this.out.push(message ? { t: "manual", id, status, message } : { t: "manual", id, status });
+    const me = this.me;
+    if (action.kind === "roll" || action.kind === "coin") {
+      const count = Math.max(1, Math.min(10, action.count ?? 1));
+      const sides = action.kind === "coin" ? 2 : Math.max(2, Math.min(1000, action.sides ?? 6));
+      const results = Array.from({ length: count }, () => Math.floor(this.random() * sides) + 1).map((n) => (action.kind === "coin" ? (n === 1 ? "heads" : "tails") : String(n)));
+      const what = action.kind === "coin" ? (count === 1 ? "flips a coin" : `flips ${count} coins`) : count === 1 ? `rolls a d${sides}` : `rolls ${count}d${sides}`;
+      this.log(`${me.name} ${what}: ${results.join(", ")} (manual)`, me.id);
+      return status("done");
+    }
+    if (!this.manualLevel) return status("refused", "This table plays by the rules only: manual actions are off.");
+    if (!this.playing || this.over || me.lost) return status("refused", "Manual actions start once the opening hands are kept.");
+    const seen = this.snapshot();
+    const placed = (objectId: string | undefined) => {
+      for (const seat of seen.seats) for (const zone of ["hand", "battlefield", "graveyard", "exile", "command"] as const) {
+        const object = seat[zone]?.find((one) => one.id === objectId);
+        if (object) return { object, zone };
+      }
+      return null;
+    };
+    const need = (objectId: string | undefined, key: ManualKey) => {
+      const found = placed(objectId);
+      return found && found.object.manual?.includes(key) ? found : null;
+    };
+    const seatNeed = (seatId: string | undefined, key: SeatManualKey) => seen.seats.find((seat) => seat.id === seatId && seat.manual?.includes(key)) ?? null;
+    const ask = new Set<SeatId>();
+    const touches = (object: GameObject) => [object.owner, object.controller].forEach((seat) => seat !== this.you && ask.add(seat));
+    let apply: () => string;
+    switch (action.kind) {
+      case "move": {
+        const key = (action.to === "battlefield" ? (action.back ? "toBattlefieldBack" : action.faceDown ? "toBattlefieldFaceDown" : "toBattlefield") : `to${action.to[0].toUpperCase()}${action.to.slice(1)}`) as ManualKey;
+        const found = need(action.object, key);
+        if (!found) return status("refused", "That cannot be done to it here.");
+        touches(found.object);
+        apply = () => {
+          const real = this.find(found.object.id)!;
+          const name = real.object.name;
+          if (real.object.kind === "token" && !MOCK_CARDS[name]) {
+            real.list.splice(real.list.indexOf(real.object), 1);
+            return `moves ${name} from ${found.zone} to ${action.to} (manual)`;
+          }
+          const owner = this.seatOf(real.object.owner)!;
+          if (action.to === "libraryTop" || action.to === "libraryBottom") {
+            const moved = this.move(real.object, "library", owner);
+            if (action.to === "libraryBottom") owner.library.unshift(owner.library.pop()!);
+            return `moves ${found.zone === "hand" ? "a card" : name} from ${found.zone} to the ${action.to === "libraryTop" ? "top" : "bottom"} of ${moved.owner === this.you ? "their" : "its owner's"} library (manual)`;
+          }
+          const moved = this.move(real.object, action.to, owner);
+          if (action.to === "battlefield") {
+            moved.tapped = !!action.tapped;
+            if (action.faceDown) Object.assign(moved, { faceDown: true, power: "2", toughness: "2" });
+          }
+          return `moves ${name} from ${found.zone} to ${action.to === "battlefield" ? "the battlefield" : `its owner's ${action.to}`} (manual)`;
+        };
+        break;
+      }
+      case "tap": {
+        const found = need(action.object, action.tapped ? "tap" : "untap");
+        if (!found) return status("refused", "That cannot be done to it here.");
+        touches(found.object);
+        apply = () => {
+          this.find(found.object.id)!.object.tapped = action.tapped;
+          return `${action.tapped ? "taps" : "untaps"} ${found.object.name || "a face-down permanent"} (manual)`;
+        };
+        break;
+      }
+      case "untapAll":
+        if (!seatNeed(this.you, "untapAll")) return status("refused", "That cannot be done now.");
+        apply = () => {
+          me.battlefield.forEach((object) => (object.tapped = false));
+          return "untaps everything they control (manual)";
+        };
+        break;
+      case "counters": {
+        const delta = Math.trunc(action.delta);
+        if (!delta || Math.abs(delta) > 99) return status("refused", "Add or remove 1 to 99 counters.");
+        const what = `${Math.abs(delta)} ${action.counter} counter${Math.abs(delta) === 1 ? "" : "s"}`;
+        if (action.seat !== undefined) {
+          const seat = seatNeed(action.seat, "counters");
+          if (!seat) return status("refused", "That cannot be done now.");
+          if (seat.id !== this.you) ask.add(seat.id);
+          apply = () => {
+            const model = this.seatOf(seat.id)!;
+            model.counters[action.counter] = Math.max(0, (model.counters[action.counter] ?? 0) + delta);
+            if (!model.counters[action.counter]) delete model.counters[action.counter];
+            return `${delta > 0 ? "gives" : "removes"} ${what} ${delta > 0 ? "to" : "from"} ${seat.name} (manual)`;
+          };
+        } else {
+          const found = need(action.object, "counters");
+          if (!found) return status("refused", "That cannot be done to it here.");
+          touches(found.object);
+          apply = () => {
+            const object = this.find(found.object.id)!.object;
+            object.counters[action.counter] = Math.max(0, (object.counters[action.counter] ?? 0) + delta);
+            if (!object.counters[action.counter]) delete object.counters[action.counter];
+            return `${delta > 0 ? "puts" : "removes"} ${what} ${delta > 0 ? "on" : "from"} ${found.object.name} (manual)`;
+          };
+        }
+        break;
+      }
+      case "life": {
+        const seat = seatNeed(action.seat, "life");
+        if (!seat) return status("refused", "That cannot be done now.");
+        if (!action.delta || Math.abs(action.delta) > 999) return status("refused", "Change life by 1 to 999.");
+        if (seat.id !== this.you) ask.add(seat.id);
+        apply = () => {
+          this.seatOf(seat.id)!.life += action.delta;
+          return `${action.delta > 0 ? `adds ${action.delta} to` : `takes ${-action.delta} from`} ${seat.id === this.you ? "their" : `${seat.name}'s`} life (manual)`;
+        };
+        break;
+      }
+      case "pt": {
+        const found = need(action.object, "pt");
+        if (!found) return status("refused", "That cannot be done to it here.");
+        touches(found.object);
+        apply = () => {
+          const object = this.find(found.object.id)!.object;
+          const card = MOCK_CARDS[object.name];
+          if (action.mode === "reset") {
+            object.power = card?.power ?? object.power;
+            object.toughness = card?.toughness ?? object.toughness;
+            return `resets the power and toughness of ${object.name} (manual)`;
+          }
+          const base = (value: string | null) => (value && /^-?\d+$/.test(value) ? Number(value) : 0);
+          object.power = String(action.mode === "set" ? (action.power ?? 0) : base(object.power) + (action.power ?? 0));
+          object.toughness = String(action.mode === "set" ? (action.toughness ?? 0) : base(object.toughness) + (action.toughness ?? 0));
+          return `${action.mode === "set" ? "sets" : "changes"} ${object.name} to ${object.power}/${object.toughness} (manual)`;
+        };
+        break;
+      }
+      case "control": {
+        const found = need(action.object, "control");
+        const to = this.seatOf(action.to);
+        if (!found || !to || to.lost || found.object.controller === action.to) return status("refused", "Give it to a player who is in the game.");
+        touches(found.object);
+        if (action.to !== this.you) ask.add(action.to);
+        apply = () => {
+          const real = this.find(found.object.id)!;
+          real.list.splice(real.list.indexOf(real.object), 1);
+          real.object.controller = to.id;
+          to.battlefield.push(real.object);
+          return `gives control of ${real.object.name} to ${to.name} (manual)`;
+        };
+        break;
+      }
+      case "token": {
+        const count = Math.max(1, Math.min(20, action.count ?? 1));
+        if (action.copyOf) {
+          const found = need(action.copyOf, "tokenCopy");
+          if (!found) return status("refused", "That cannot be done to it here.");
+          apply = () => {
+            for (let n = 0; n < count; n += 1) me.battlefield.push({ ...found.object, id: this.newId(), kind: "token", owner: me.id, controller: me.id, tapped: !!action.tapped, counters: {}, damage: 0, attachedTo: null, isCommander: false, canAct: false, manual: undefined });
+            return `creates ${count === 1 ? "a token copy" : `${count} token copies`} of ${found.object.name} (manual)`;
+          };
+        } else {
+          if (!seatNeed(this.you, "token") || !action.name) return status("refused", "Name the token (up to 40 letters).");
+          const name = action.name;
+          apply = () => {
+            for (let n = 0; n < count; n += 1) {
+              const known = MOCK_CARDS[name];
+              const object = known ? this.make(name, me) : this.make("Goblin", me);
+              object.kind = "token";
+              if (!known) {
+                const colours = action.colors ?? "";
+                Object.assign(object, { name, typeLine: `Token ${action.types || (action.power !== undefined ? "Creature" : "Artifact")}`, rulesText: "", power: action.power !== undefined ? String(action.power) : null, toughness: action.toughness !== undefined ? String(action.toughness) : null, basePower: null, baseToughness: null, image: null, manaCost: "" });
+                if (colours) object.rulesText = "";
+              }
+              object.tapped = !!action.tapped;
+              me.battlefield.push(object);
+            }
+            return `creates ${count === 1 ? "a" : count} ${name} token${count === 1 ? "" : "s"} (manual)`;
+          };
+        }
+        break;
+      }
+      case "face": {
+        const found = need(action.object, action.down ? "faceDown" : "faceUp");
+        if (!found) return status("refused", "That cannot be done to it here.");
+        apply = () => {
+          const object = this.find(found.object.id)!.object;
+          object.faceDown = action.down;
+          return `turns ${found.object.name} face ${action.down ? "down" : "up"} (manual)`;
+        };
+        break;
+      }
+      case "reveal": {
+        const found = need(action.object, "reveal");
+        if (!found) return status("refused", "That cannot be done to it here.");
+        apply = () => `reveals ${found.object.name} from their hand (manual)`;
+        break;
+      }
+      case "draw":
+      case "mill":
+      case "scry":
+      case "surveil": {
+        if (!seatNeed(this.you, action.kind)) return status("refused", "That cannot be done now.");
+        const count = Math.max(1, Math.min(20, action.count));
+        apply = () => {
+          if (action.kind === "draw") this.draw(me, count);
+          else if (action.kind === "mill") for (let n = 0; n < count && me.library.length > 0; n += 1) this.move(me.library[me.library.length - 1], "graveyard", me);
+          return `${action.kind === "draw" ? "draws" : action.kind === "mill" ? "mills" : action.kind === "scry" ? "scries" : "surveils"} ${count} (manual)`;
+        };
+        break;
+      }
+      case "shuffle":
+        if (!seatNeed(this.you, "shuffle")) return status("refused", "That cannot be done now.");
+        apply = () => {
+          this.shuffle(me.library);
+          return "shuffles their library (manual)";
+        };
+        break;
+      default:
+        return status("refused", "The practice table cannot do that by hand.");
+    }
+    if (this.manualLevel === "relaxed" && ask.size > 0) {
+      const names = [...ask].map((seat) => this.seatOf(seat)?.name ?? "That player");
+      status("asking", `Waiting for ${names.join(" and ")} to allow it.`);
+      // The practice table's third seat refuses everything asked of it; the others allow.
+      const refuser = [...ask].find((seat) => seat === "2");
+      if (refuser) return status("denied", `${this.seatOf(refuser)?.name ?? "That player"} did not allow it.`);
+    }
+    this.log(`${me.name} ${apply()}`, me.id);
+    this.emit();
+    status("done");
+  }
+
+  /** Where each seat is in the mulligans, as every seat sees it. */
+  private pregame = new Map<SeatId, { state: "deciding" | "bottom" | "kept"; mulligans: number }>();
 
   get openPrompt(): Prompt | null {
     return this.open;
@@ -372,6 +676,8 @@ export class MockGame {
       rulesText: card.text,
       power: card.power,
       toughness: card.toughness,
+      basePower: printed(card.power),
+      baseToughness: printed(card.toughness),
       loyalty: null,
       owner: owner.id,
       controller: owner.id,
@@ -423,6 +729,8 @@ export class MockGame {
     const card = mockCard(object.name);
     object.power = card.power;
     object.toughness = card.toughness;
+    object.basePower = printed(card.power);
+    object.baseToughness = printed(card.toughness);
     object.kind = to === "stack" ? "spell" : card.token ? "token" : "card";
     const owner = seat ?? this.seatOf(object.owner)!;
     if (to === "stack") {
@@ -510,8 +818,10 @@ export class MockGame {
       seat.life = lives[index];
       if (index === 0) {
         for (const name of ["Island", "Island", "Island", "Mountain", "Mountain", "Mountain", "Sol Ring", "Honden of Seeing Winds", "Honden of Infinite Rage"]) this.put(seat, name);
+        // Three creatures that are not as printed: one equipped (2/1 with +2/+0), one grown by counters, one shrunk by one.
         const piker = this.put(seat, "Goblin Piker", { power: "4" });
         this.put(seat, "Bonesplitter", { attachedTo: piker.id });
+        this.put(seat, "Hill Giant", { power: "2", toughness: "2", counters: { "-1/-1": 1 } });
         // A player's own art in both shapes: a picture that is only art (landscape), and further down a whole-card proxy.
         const drake = this.put(seat, "Wind Drake", { power: "4", toughness: "4", counters: { "+1/+1": 2 } });
         drake.image = { setCode: "custom", collectorNumber: drake.image?.collectorNumber ?? "", normal: samplePlaymat(5, false), artCrop: null, back: null };
@@ -535,11 +845,12 @@ export class MockGame {
         this.me.commanderDamage[`${commander.owner}:${commander.name}`] = 6;
         seat.battlefield.push(this.make("Goblin", seat), this.make("Goblin", seat));
         // A face-down creature: its name and picture are hidden from everyone at the table.
-        seat.battlefield.push({ ...this.make("Hill Giant", seat), name: "", faceDown: true, typeLine: "", manaCost: "", rulesText: "", power: "2", toughness: "2", image: null });
+        seat.battlefield.push({ ...this.make("Hill Giant", seat), name: "", faceDown: true, typeLine: "", manaCost: "", rulesText: "", power: "2", toughness: "2", basePower: "2", baseToughness: "2", image: null });
       }
       if (index === 2 || this.seats.length === 2) {
         // A token with no picture, so the plain card frame is on the table too.
-        seat.battlefield.push({ ...this.make("Goblin", seat), name: "Treasure", typeLine: "Token Artifact — Treasure", rulesText: "{T}, Sacrifice this token: Add one mana of any color.", power: null, toughness: null, image: null });
+        // Three alike: they lie in one pile with their count on its tab (lib/play/actions.ts).
+        for (let n = 0; n < 3; n += 1) seat.battlefield.push({ ...this.make("Goblin", seat), name: "Treasure", typeLine: "Token Artifact — Treasure", rulesText: "{T}, Sacrifice this token: Add one mana of any color.", power: null, toughness: null, basePower: null, baseToughness: null, image: null });
         seat.counters.poison = 3;
         seat.exile.push(this.take(seat, "Wind Drake"));
       }
@@ -595,34 +906,52 @@ export class MockGame {
 
   private *mulligans(): Flow {
     const me = this.me;
+    // In a game of three or more the first mulligan is free (CR 103.5c).
+    const free = this.seats.length >= 3 ? 1 : 0;
+    // The other seats decide by script while this one looks: one keeps at once, and on a fresh table another goes down.
+    const unlucky = this.developed ? null : this.seats[Math.min(2, this.seats.length - 1)];
+    for (const seat of this.seats.slice(1)) this.pregame.set(seat.id, seat === unlucky ? { state: "deciding", mulligans: 1 } : seat === this.seats[1] ? { state: "kept", mulligans: 0 } : { state: "deciding", mulligans: 0 });
+    if (unlucky && unlucky !== this.seats[0]) {
+      unlucky.library.push(...unlucky.hand.splice(0));
+      this.shuffle(unlucky.library);
+      this.log(`${unlucky.name} takes a mulligan.`, unlucky.id);
+      this.draw(unlucky, 7);
+    }
     let taken = 0;
     for (;;) {
-      const reply = yield* this.ask({ kind: "mulligan", handSize: me.hand.length }, taken === 0 ? "Keep this hand?" : `Keep this hand? You will put ${taken} on the bottom.`);
+      this.pregame.set(me.id, { state: "deciding", mulligans: taken });
+      const bottom = Math.max(0, taken - free);
+      const reply = yield* this.ask(
+        { kind: "mulligan", handSize: me.hand.length, mulligans: taken, bottomIfKept: bottom, nextFree: taken < free, hand: me.hand.map((card) => card.id) },
+        bottom === 0 ? "Keep this hand?" : `Keep this hand? You will put ${bottom} on the bottom.`,
+      );
       if ("cancel" in reply || reply.answer.kind !== "mulligan") {
         this.error("bad_answer", "Choose to keep or to mulligan.");
         continue;
       }
-      if (reply.answer.keep || taken >= 3) break;
+      if (reply.answer.keep || taken >= 6) break;
       taken += 1;
       me.library.push(...me.hand.splice(0));
       this.shuffle(me.library);
       this.log(`${me.name} takes a mulligan.`, me.id);
-      this.emit();
       this.draw(me, 7);
       this.emit();
     }
-    if (taken > 0) {
+    const down = Math.max(0, taken - free);
+    if (down > 0) {
+      this.pregame.set(me.id, { state: "bottom", mulligans: taken });
       for (;;) {
         const reply = yield* this.ask(
-          { kind: "pick", min: taken, max: taken, objects: me.hand.map((card) => card.id), seats: [], optional: false, shown: [] },
-          `Put ${taken} ${taken === 1 ? "card" : "cards"} from your hand on the bottom of your library.`,
+          { kind: "pick", min: down, max: down, objects: me.hand.map((card) => card.id), seats: [], optional: false, shown: [], purpose: "mulliganBottom" },
+          `Put ${down} ${down === 1 ? "card" : "cards"} from your hand on the bottom of your library.`,
         );
         const ids = "answer" in reply && reply.answer.kind === "pick" ? reply.answer.ids : [];
         const cards = ids.map((id) => me.hand.find((card) => card.id === id)).filter((card): card is GameObject => !!card);
-        if (cards.length !== taken || new Set(ids).size !== taken) {
-          this.error("bad_answer", `Choose exactly ${taken}.`);
+        if (cards.length !== down || new Set(ids).size !== down) {
+          this.error("bad_answer", `Choose exactly ${down}.`);
           continue;
         }
+        // In the order given: the last one ends at the very bottom.
         for (const card of cards) {
           me.hand.splice(me.hand.indexOf(card), 1);
           card.id = this.newId();
@@ -631,20 +960,24 @@ export class MockGame {
         break;
       }
     }
+    this.pregame.set(me.id, { state: "kept", mulligans: taken });
     this.log(`${me.name} keeps ${me.hand.length} cards.`, me.id);
-    // The other seats decide by script: on a fresh table one of them goes down to six.
-    const unlucky = this.developed ? null : this.seats[Math.min(2, this.seats.length - 1)];
+    this.emit();
+    // The others finish, one snapshot at a time, so the waiting can be seen.
     for (const seat of this.seats.slice(1)) {
-      if (seat === unlucky) {
-        seat.library.push(...seat.hand.splice(0));
-        this.shuffle(seat.library);
-        this.log(`${seat.name} takes a mulligan.`, seat.id);
+      const was = this.pregame.get(seat.id)!;
+      if (was.state === "kept") continue;
+      const tail = Math.max(0, was.mulligans - free);
+      if (tail > 0) {
+        this.pregame.set(seat.id, { state: "bottom", mulligans: was.mulligans });
         this.emit();
-        this.draw(seat, 7);
-        const bottom = seat.hand.pop()!;
-        bottom.id = this.newId();
-        seat.library.unshift(bottom);
+        for (let n = 0; n < tail; n += 1) {
+          const card = seat.hand.pop()!;
+          card.id = this.newId();
+          seat.library.unshift(card);
+        }
       }
+      this.pregame.set(seat.id, { state: "kept", mulligans: was.mulligans });
       this.log(`${seat.name} keeps ${seat.hand.length} cards.`, seat.id);
       this.emit();
     }
@@ -655,7 +988,8 @@ export class MockGame {
     if (this.turn >= TURN_LIMIT) this.finish(this.living().sort((a, b) => b.life - a.life).slice(0, 1));
     this.turn += 1;
     // "Until end of turn" has run out; "until my turn" runs out when that turn starts.
-    if (this.autoPass !== "myTurn" || seat === this.me) this.autoPass = null;
+    const keeps = this.autoPass === "nextMain" || ((this.autoPass === "myTurn" || this.autoPass === "endStepBeforeMyTurn") && seat !== this.me);
+    if (!keeps) this.autoPass = null;
     this.combat = [];
     this.setStep("beginning", "Untap");
     seat.landPlayed = false;
@@ -675,18 +1009,26 @@ export class MockGame {
     this.emit();
 
     this.setStep("main1", "Main");
-    if (seat === this.me) yield* this.priorityWindow("Your main phase. Play a land, cast a spell, or pass to move to combat.");
-    else yield* this.scriptedMain(seat);
+    if (seat === this.me) {
+      // As the bridge does: Hold ends at the seat's own first main phase, and the table is told.
+      if (this.hold) {
+        this.hold = false;
+        this.out.push({ t: "flow", hold: false });
+      }
+      yield* this.priorityWindow("Your turn. Play your cards, then attack or end the turn.");
+    } else yield* this.scriptedMain(seat);
 
     yield* this.combatFor(seat);
 
     this.setStep("main2", "Main");
     this.emit();
-    if (seat === this.me) yield* this.priorityWindow("Second main phase. Pass to end your turn.");
+    if (seat === this.me) yield* this.priorityWindow("After combat. Play your cards, or end the turn.");
 
     this.setStep("ending", "End");
     for (const other of this.seats) for (const permanent of other.battlefield) permanent.damage = 0;
     this.emit();
+    // With Hold on the seat is asked in the end step of every turn: the moment for an instant before the next turn.
+    if (this.hold && !this.me.lost) yield* this.priorityWindow(seat === this.me ? "Your end step. Hold is on." : `${seat.name}'s end step. Hold is on.`);
   }
 
   // ---- Priority and casting, local seat ----
@@ -722,6 +1064,26 @@ export class MockGame {
     return true;
   }
 
+  /** True when the long pass under way has reached the window it was passing to. */
+  private longPassDone(): boolean {
+    switch (this.autoPass) {
+      case "stackEmpty":
+        return this.stack.length === 0;
+      case "endStep":
+        return this.phase === "ending" && this.autoPassFrom !== `${this.turn}:ending`;
+      case "nextMain":
+        return (this.phase === "main1" || this.phase === "main2") && this.autoPassFrom !== `${this.turn}:${this.phase}`;
+      case "endStepBeforeMyTurn": {
+        if (this.phase !== "ending" || this.autoPassFrom === `${this.turn}:ending`) return false;
+        const living = this.living();
+        const at = living.indexOf(this.seats[this.active]);
+        return at >= 0 && living[(at + 1) % living.length] === this.me;
+      }
+      default:
+        return false;
+    }
+  }
+
   /** What the local seat may play or activate right now. */
   private actableNow(): Set<ObjectId> {
     const me = this.me;
@@ -743,15 +1105,38 @@ export class MockGame {
     return found;
   }
 
-  private *priorityWindow(text: string): Flow {
+  /** Why the local seat is asked now, as the bridge says it (docs/play/protocol.md). */
+  private flowNow(canRespond: boolean): PromptFlow {
+    if (this.stack.length > 0) return canRespond ? "respond" : "held";
+    const me = this.me;
+    if (this.seats[this.active] !== me || (this.phase !== "main1" && this.phase !== "main2")) return "held";
+    if (this.phase === "main2") return "afterCombat";
+    // With nothing to attack with there is no Attack to offer: End turn only.
+    const attackers = me.battlefield.some((permanent) => (isCreature(permanent) || permanent.faceDown) && !permanent.tapped && !permanent.summoningSick);
+    return attackers && this.living().some((other) => other !== me) ? "main" : "afterCombat";
+  }
+
+  /** `about`: the spell this window is for; when it has left the stack (countered in response) the window is over. */
+  private *priorityWindow(text: string, about?: GameObject): Flow {
     for (;;) {
       if (this.me.lost) return;
-      if (this.autoPass === "stackEmpty" && this.stack.length === 0) this.autoPass = null;
+      if (about && !this.stack.includes(about)) return;
+      if (this.longPassDone()) this.autoPass = null;
       if (this.autoPass) return;
       this.actable = this.actableNow();
+      // Something to do other than tapping for mana: a mana source the engine lists does not count.
+      const canRespond = [...this.actable].some((id) => {
+        const found = this.find(id);
+        return !!found && !(found.zone === "battlefield" && produces(found.object).length > 0);
+      });
+      // As the bridge does: a spell or ability the player cannot answer is passed for them, unless Hold is on.
+      if (this.stack.length > 0 && !canRespond && !this.hold) {
+        this.actable = new Set();
+        return;
+      }
       // The mock has one priority window a step, so "next step" is a plain pass; the others skip windows to come.
-      const passUntil: PassUntil[] = this.stack.length > 0 ? ["stackEmpty", "endOfTurn", "myTurn"] : ["nextStep", "endOfTurn", "myTurn"];
-      const reply = yield* this.ask({ kind: "priority", canPass: true, passUntil }, text);
+      const passUntil: PassUntil[] = [this.stack.length > 0 ? "stackEmpty" : "nextStep", "endOfTurn", "myTurn", "endStep", "nextMain", "endStepBeforeMyTurn"];
+      const reply = yield* this.ask({ kind: "priority", canPass: true, passUntil, canRespond, flow: this.flowNow(canRespond) }, text);
       const allowed = this.actable;
       this.actable = new Set();
       if ("cancel" in reply) continue;
@@ -761,7 +1146,10 @@ export class MockGame {
           this.error("bad_answer", "That pass is not on offer here.");
           continue;
         }
-        if (answer.until && answer.until !== "nextStep") this.autoPass = answer.until;
+        if (answer.until && answer.until !== "nextStep") {
+          this.autoPass = answer.until;
+          this.autoPassFrom = `${this.turn}:${this.phase}`;
+        }
         return;
       }
       if (answer.kind !== "act" || !allowed.has(answer.object)) {
@@ -883,6 +1271,9 @@ export class MockGame {
       return;
     }
     if (from === "command") me.commanderCasts += 1;
+    // As in a real game, the caster gets priority back with the spell on the stack, and may answer it with another.
+    // With nothing to answer it with, the table passes this by itself.
+    if (this.respond) yield* this.priorityWindow(`${name} is on the stack. Respond, or press OK to let it resolve.`, spell);
     yield* this.resolve(spell, { x, mode, amounts });
   }
 
@@ -1259,7 +1650,7 @@ export class MockGame {
     if (wasCommander) seat.commanderCasts += 1;
     this.log(`${seat.name} casts ${spell.name}.`, seat.id);
     this.emit();
-    if (!this.me.lost) yield* this.priorityWindow(`${seat.name} casts ${spell.name}. Respond, or pass to let it resolve.`);
+    if (!this.me.lost) yield* this.priorityWindow(`${seat.name} casts ${spell.name}. Respond, or press OK to let it resolve.`);
     yield* this.resolve(spell);
   }
 

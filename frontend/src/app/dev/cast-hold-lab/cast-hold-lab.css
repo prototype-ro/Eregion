@@ -1,0 +1,167 @@
+/* Cast hold lab: phone first. The variants on top, the table scaled under them, the controls folded below. */
+
+.chl {
+  width: min(1480px, 100%);
+  margin: 0 auto;
+  padding: 18px 14px 48px;
+  color: var(--text);
+}
+.chl-head {
+  padding: 6px 2px 14px;
+}
+.chl-title {
+  font-size: clamp(34px, 6vw, 56px);
+  line-height: 1;
+}
+.chl-lede {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.chl-variants {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+@media (min-width: 900px) {
+  .chl-variants {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+.chl-variant {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 150ms,
+    background-color 150ms;
+}
+.chl-variant:hover {
+  border-color: color-mix(in srgb, var(--text) 30%, transparent);
+}
+.chl-variant.is-on {
+  border-color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+}
+.chl-variant:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.chl-letter {
+  font-family: var(--font-mono), monospace;
+  font-size: 18px;
+  color: var(--accent-text);
+}
+.chl-name {
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.chl-preview {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 1440 / 900;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #000;
+}
+.chl-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  transform-origin: 0 0;
+}
+/* Over the box while the table loads, or instead of it when it cannot be drawn. */
+.chl-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.chl-error {
+  color: var(--danger);
+}
+.chl-caption {
+  margin: 10px 2px 16px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.chl-caption-letter {
+  font-family: var(--font-mono), monospace;
+  color: var(--accent-text);
+}
+
+.chl-controls {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.chl-controls > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  cursor: pointer;
+}
+.chl-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.chl-label {
+  width: 170px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.chl-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chl-slider {
+  display: flex;
+  flex: 1;
+  min-width: 200px;
+  align-items: center;
+  gap: 12px;
+}
+.chl-slider input {
+  flex: 1;
+  min-height: 36px;
+  accent-color: var(--accent-text);
+}
+.chl-num {
+  min-width: 52px;
+  font-family: var(--font-mono), monospace;
+  font-size: 13px;
+}
+.chl-json {
+  margin-top: 12px;
+  padding: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-family: var(--font-mono), monospace;
+  font-size: 12px;
+  color: var(--muted);
+}

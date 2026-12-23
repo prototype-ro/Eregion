@@ -114,12 +114,16 @@ public final class ImageRegistry {
 
     /** CardImage of docs/play/protocol.md. The back face is shown as the front when the object is the back face. */
     private static JsonObject json(Entry e, String objectName) {
+        boolean isBackFace = e.back() != null && e.name().contains(" // ")
+                && Texts.nameKey(e.name().substring(e.name().indexOf(" // ") + 4)).equals(Texts.nameKey(objectName));
+        String normal = isBackFace ? e.back() : e.normal();
+        if (normal == null) {
+            return null;        // a deck line with no picture: no CardImage (its normal is a string), the table draws a frame
+        }
         JsonObject o = new JsonObject();
         o.addProperty("setCode", e.custom() ? "custom" : e.exportSet());
         o.addProperty("collectorNumber", e.exportNumber());
-        boolean isBackFace = e.back() != null && e.name().contains(" // ")
-                && Texts.nameKey(e.name().substring(e.name().indexOf(" // ") + 4)).equals(Texts.nameKey(objectName));
-        o.addProperty("normal", isBackFace ? e.back() : e.normal());
+        o.addProperty("normal", normal);
         if (e.artCrop() == null) {
             o.add("artCrop", JsonNull.INSTANCE);
         } else {
@@ -130,6 +134,8 @@ public final class ImageRegistry {
             o.add("back", JsonNull.INSTANCE);
         } else {
             o.addProperty("back", other);
+            // Which face `normal` shows: a two-faced card says so, so the table can name the face that is up.
+            o.addProperty("face", isBackFace ? "back" : "front");
         }
         return o;
     }

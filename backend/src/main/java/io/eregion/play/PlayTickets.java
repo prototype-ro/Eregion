@@ -95,4 +95,28 @@ public class PlayTickets {
 		String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
 		return new Ticket(token, expires);
 	}
+
+	/**
+	 * Social: a spectator's pass to a game in progress. Seat -1 and watch: true; the bridge shows that browser the public
+	 * state only (no hand, no face-down card, no prompt).
+	 */
+	Ticket issueWatch(UUID userId, String lobbyCode, String displayName, Instant now) {
+		requireConfigured();
+		Instant issued = now.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+		Instant expires = issued.plus(TTL);
+		JwtClaimsSet claims = JwtClaimsSet.builder()
+				.issuer("eregion")
+				.id(UUID.randomUUID().toString())
+				.subject(userId.toString())
+				.audience(List.of(AUDIENCE))
+				.issuedAt(issued)
+				.expiresAt(expires)
+				.claim("lobby", lobbyCode)
+				.claim("seat", -1)
+				.claim("watch", true)
+				.claim("name", displayName)
+				.build();
+		String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+		return new Ticket(token, expires);
+	}
 }

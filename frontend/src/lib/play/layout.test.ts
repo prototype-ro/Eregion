@@ -152,8 +152,9 @@ test("follow the action: a question goes to the board it is about, several board
   const pick = (objects: string[]) => ({ ...base, kind: "pick", objects, seats: [], shown: [], min: 1, max: 1 }) as unknown as Prompt;
   assert.deepEqual(actionView(state, pick([theirs]), "0"), { kind: "seat", index: 2 });
   assert.deepEqual(actionView(state, pick([theirs, state.seats[1].battlefield[0].id]), "0"), { kind: "overview" });
-  // Cards in a hand or brought by the prompt are on screen everywhere: the view stays.
-  assert.equal(actionView(state, pick([state.seats[0].hand![0].id]), "0"), null);
+  // Cards of the own hand are drawn only at the own table: a choice among them goes there. Cards brought by the
+  // prompt are on screen everywhere: the view stays.
+  assert.deepEqual(actionView(state, pick([state.seats[0].hand![0].id]), "0"), mine);
   assert.equal(actionView(state, pick(["not-on-the-table"]), "0"), null);
   // With nothing asked, a combat is watched at the defender's table.
   const attacker = state.seats[1].battlefield.find((object) => object.typeLine.includes("Creature"))!;
@@ -237,7 +238,13 @@ test("a hidden card has no identity, and an appearing card is traced to a hand o
   const hidden = state.seats[1].battlefield.find((object) => object.faceDown)!;
   const without: TableState = { ...state, seats: state.seats.map((seat, index) => (index === 1 ? { ...seat, battlefield: seat.battlefield.filter((object) => object !== hidden) } : seat)) };
   const again: TableState = { ...state, seats: state.seats.map((seat, index) => (index === 1 ? { ...seat, battlefield: [...seat.battlefield.filter((object) => object !== hidden), { ...hidden, id: "new" }] } : seat)) };
-  assert.equal(matchMoves(indexState(state), indexState(again)).size, 0);
+  // On the battlefield a hidden face-down card that comes back under a new id, with the same player, is the same card
+  // turned over ("Face-down ids" in docs/play/protocol.md); with another player, or in another zone, it is not.
+  assert.deepEqual([...matchMoves(indexState(state), indexState(again))], [["new", hidden.id]]);
+  const elsewhere: TableState = { ...without, seats: without.seats.map((seat, index) => (index === 2 ? { ...seat, battlefield: [...seat.battlefield, { ...hidden, id: "new" }] } : seat)) };
+  assert.equal(matchMoves(indexState(state), indexState(elsewhere)).size, 0);
+  const buried: TableState = { ...without, seats: without.seats.map((seat, index) => (index === 1 ? { ...seat, graveyard: [...seat.graveyard, { ...hidden, id: "new" }] } : seat)) };
+  assert.equal(matchMoves(indexState(state), indexState(buried)).size, 0);
 
   const cast: TableState = { ...without, seats: without.seats.map((seat, index) => (index === 1 ? { ...seat, handCount: seat.handCount - 1 } : seat)), stack: [{ ...state.seats[0].battlefield[0], id: "spell", owner: "1", controller: "1", kind: "spell" }] };
   assert.deepEqual(originOf(indexState(cast).get("spell")!, without, cast), { seat: "1", from: "hand" });
@@ -297,6 +304,27 @@ test("the bridge is reached with a ticket, and a refused ticket is explained in 
   assert.equal(bridgeUrl("t", undefined), null);
   for (const status of [0, 401, 403, 404, 409, 503, 500]) assert.ok(ticketProblem(status).length > 10);
   assert.notEqual(ticketProblem(503), ticketProblem(409));
-  // With no bridge configured there is no adapter, only a reason.
+  // Without a way to ask for tickets there is no adapter, only a reason.
   assert.equal(typeof adapterFor(readTableAddress("ABC", new URLSearchParams("engine=xmage"))), "string");
+});
+
+test("the socket goes to the address the API sent with the ticket, else the build's, and never to an offline bridge", async () => {
+  const { socketFor, NO_GAME_SERVER, adapterFor, readTableAddress } = await import("./connect.ts");
+  const built = "wss://built.example";
+  assert.equal(socketFor({ ticket: "t", bridgeUrl: "wss://new-name.trycloudflare.com", bridgeState: "online" }, built), "wss://new-name.trycloudflare.com/ws?ticket=t");
+  assert.equal(socketFor({ ticket: "t", bridgeUrl: "wss://new-name.trycloudflare.com", bridgeState: "online" }, undefined), "wss://new-name.trycloudflare.com/ws?ticket=t");
+  // An older backend, or a bridge that never announced: the build's address.
+  assert.equal(socketFor({ ticket: "t" }, built), "wss://built.example/ws?ticket=t");
+  assert.equal(socketFor({ ticket: "t", bridgeUrl: null, bridgeState: "unannounced" }, built), "wss://built.example/ws?ticket=t");
+  assert.equal(socketFor({ ticket: "t", bridgeUrl: null, bridgeState: "unannounced" }, undefined), null);
+  // It announced once and went quiet: not tried, even with a built-in address.
+  assert.equal(socketFor({ ticket: "t", bridgeUrl: null, bridgeState: "offline" }, built), null);
+
+  // The table says there is no game server when the ticket answer leads nowhere.
+  const offline = adapterFor(readTableAddress("ABC", new URLSearchParams("engine=xmage")), { ticket: async () => ({ ticket: "t", bridgeUrl: null, bridgeState: "offline" }) });
+  assert.notEqual(typeof offline, "string");
+  if (typeof offline !== "string") {
+    await assert.rejects(offline.connect(), (error: Error) => error.message === NO_GAME_SERVER);
+    offline.close();
+  }
 });

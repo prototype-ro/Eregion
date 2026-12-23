@@ -1,0 +1,24 @@
+# A Cloudflare quick tunnel next to the bridge, for the PC that runs the bridge with docker compose.
+#
+# Copy this file next to the bridge's docker-compose.yml (C:\eregion-server\play) and start both with:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d
+#
+# "bridge" below must be the name of the bridge's service in docker-compose.yml: rename it here if yours differs.
+#
+# cloudflared gets a new random https://<name>.trycloudflare.com address every time it starts. Its metrics server
+# answers GET /quicktunnel with {"hostname":"<name>.trycloudflare.com"}; the bridge reads that every 15 seconds and
+# announces the address to the Eregion API (PUT /api/play/bridge/address), which hands it to players with their
+# tickets. Nothing has to be rebuilt or restarted when the address changes.
+services:
+  bridge:
+    environment:
+      EREGION_PLAY_TUNNEL_METRICS: http://cloudflared:20241
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    # The image's entrypoint is "cloudflared --no-autoupdate"; this is the rest of the command line.
+    command: tunnel --metrics 0.0.0.0:20241 --url http://bridge:8787
+    restart: unless-stopped
+    depends_on:
+      - bridge

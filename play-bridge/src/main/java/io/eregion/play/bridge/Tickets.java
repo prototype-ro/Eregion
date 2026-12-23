@@ -13,14 +13,18 @@ import java.util.Base64;
 /**
  * The ticket a signed-in player gets from the Eregion API to open a bridge connection:
  * a compact HS256 JWT with claims sub (user id), lobby (code), seat (number), name,
- * aud "eregion-play-bridge", jti and a short exp. Anything else is rejected;
+ * aud "eregion-play-bridge", jti and a short exp; a spectator's ticket has watch: true and seat -1. Anything else is rejected;
  * the server also refuses a jti it has already seen.
  */
 public final class Tickets {
 
     public static final String AUDIENCE = "eregion-play-bridge";
 
-    public record Ticket(String userId, String lobby, int seat, String name, String jti, long exp) {
+    /** {@code watch}: a spectator's ticket (social): it opens the game to watch, with no seat ({@code seat} is -1). */
+    public record Ticket(String userId, String lobby, int seat, String name, String jti, long exp, boolean watch) {
+        public Ticket(String userId, String lobby, int seat, String name, String jti, long exp) {
+            this(userId, lobby, seat, name, jti, exp, false);
+        }
     }
 
     public static final class Rejected extends Exception {
@@ -72,10 +76,11 @@ public final class Tickets {
             int seat = claims.get("seat").getAsInt();
             String name = claims.get("name").getAsString();
             String jti = claims.get("jti").getAsString();
-            if (sub.isBlank() || lobby.isBlank() || seat < 0 || jti.isBlank()) {
+            boolean watch = claims.has("watch") && claims.get("watch").isJsonPrimitive() && claims.get("watch").getAsBoolean();
+            if (sub.isBlank() || lobby.isBlank() || (watch ? seat != -1 : seat < 0) || jti.isBlank()) {
                 throw new Rejected("incomplete");
             }
-            return new Ticket(sub, lobby, seat, name, jti, claims.get("exp").getAsLong());
+            return new Ticket(sub, lobby, seat, name, jti, claims.get("exp").getAsLong(), watch);
         } catch (Rejected r) {
             throw r;
         } catch (RuntimeException e) {

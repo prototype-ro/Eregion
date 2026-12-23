@@ -61,17 +61,16 @@ class SequencersMoreTest {
     }
 
     @Test
-    void attackTargetNotOfferedAbortsAndIsRefused() {
+    void attackTargetNotOfferedIsShownToThePlayerInsteadOfDeclined() {
+        // Declining XMage's required "which defender" made it ask again forever (stage-4 F3 livelock).
         Sequencers.Attack seq = new Sequencers.Attack(Map.of(a1, p1));
         Fake engine = new Fake();
         assertEquals(Outcome.WAIT,
                 seq.start(ask(Kind.ATTACKERS, Set.of(a1), Map.of(), Map.of()), engine).outcome());
-        assertEquals(Outcome.WAIT,
-                seq.next(ask(Kind.ATTACK_TARGET, Set.of(p2), Map.of(), Map.of()), engine).outcome());
-        assertEquals(List.of(a1, false), engine.sent);
-        Result result = seq.next(ask(Kind.ATTACKERS, Set.of(a1), Map.of(), Map.of()), engine);
+        Result result = seq.next(ask(Kind.ATTACK_TARGET, Set.of(p2), Map.of(), Map.of()), engine);
         assertEquals(Outcome.REFUSED, result.outcome());
-        assertEquals("That creature cannot attack that player or permanent.", result.error());
+        assertTrue(result.error().startsWith("That creature cannot attack that player or permanent."));
+        assertEquals(List.of(a1), engine.sent, "no decline is sent");
     }
 
     @Test
@@ -143,18 +142,45 @@ class SequencersMoreTest {
     }
 
     @Test
-    void blockTargetNotOfferedAbortsAndIsRefused() {
+    void blockTargetNotOfferedIsShownToThePlayerInsteadOfDeclined() {
         UUID blocker = UUID.randomUUID();
         Sequencers.Block seq = new Sequencers.Block(Map.of(blocker, a1));
         Fake engine = new Fake();
         assertEquals(Outcome.WAIT,
                 seq.start(ask(Kind.BLOCKERS, Set.of(blocker), Map.of(), Map.of()), engine).outcome());
-        assertEquals(Outcome.WAIT,
-                seq.next(ask(Kind.BLOCK_TARGET, Set.of(a2), Map.of(), Map.of()), engine).outcome());
-        assertEquals(List.of(blocker, false), engine.sent);
-        Result result = seq.next(ask(Kind.BLOCKERS, Set.of(blocker), Map.of(), Map.of()), engine);
+        Result result = seq.next(ask(Kind.BLOCK_TARGET, Set.of(a2), Map.of(), Map.of()), engine);
         assertEquals(Outcome.REFUSED, result.outcome());
-        assertEquals("That creature cannot block that attacker.", result.error());
+        assertTrue(result.error().startsWith("That creature cannot block that attacker."));
+        assertEquals(List.of(blocker), engine.sent, "no decline is sent");
+    }
+
+    @Test
+    void oneBlockerCanBlockTwoAttackers() {
+        // Stage-4 F5: Palace Guard told to block Isamaru and Fencing Ace blocked only one of them.
+        UUID guard = UUID.randomUUID();
+        Sequencers.Block seq = Sequencers.Block.several(Map.of(guard, new java.util.LinkedHashSet<>(List.of(a1, a2))));
+        Fake engine = new Fake();
+        assertEquals(Outcome.WAIT, seq.start(ask(Kind.BLOCKERS, Set.of(guard), Map.of(), Map.of()), engine).outcome());
+        assertEquals(Outcome.WAIT, seq.next(ask(Kind.BLOCK_TARGET, Set.of(a1, a2), Map.of(), Map.of()), engine).outcome());
+        assertEquals(Outcome.WAIT, seq.next(ask(Kind.BLOCKERS, Set.of(guard), Map.of(), Map.of(guard, Set.of(a1))), engine).outcome());
+        assertEquals(Outcome.WAIT, seq.next(ask(Kind.BLOCK_TARGET, Set.of(a2), Map.of(), Map.of(guard, Set.of(a1))), engine).outcome());
+        assertEquals(Outcome.FINISHED,
+                seq.next(ask(Kind.BLOCKERS, Set.of(guard), Map.of(), Map.of(guard, Set.of(a1, a2))), engine).outcome());
+        assertEquals(List.of(guard, a1, guard, a2, true), engine.sent);
+    }
+
+    @Test
+    void aBlockerThatCannotTakeASecondAttackerIsRefusedNotDropped() {
+        UUID bear = UUID.randomUUID();
+        Sequencers.Block seq = Sequencers.Block.several(Map.of(bear, new java.util.LinkedHashSet<>(List.of(a1, a2))));
+        Fake engine = new Fake();
+        seq.start(ask(Kind.BLOCKERS, Set.of(bear), Map.of(), Map.of()), engine);
+        seq.next(ask(Kind.BLOCK_TARGET, Set.of(a1, a2), Map.of(), Map.of()), engine);
+        seq.next(ask(Kind.BLOCKERS, Set.of(bear), Map.of(), Map.of(bear, Set.of(a1))), engine);
+        // Clicking it again takes it out of combat (it can block one attacker only).
+        Result r = seq.next(ask(Kind.BLOCKERS, Set.of(bear), Map.of(), Map.of()), engine);
+        assertEquals(Outcome.REFUSED, r.outcome());
+        assertEquals("That creature cannot block all of those attackers.", r.error());
     }
 
     @Test

@@ -17,7 +17,8 @@ public class LobbyRepository {
 
 	/** winners and finishedAt are set once the play bridge reported how the game ended. */
 	public record LobbyRow(UUID id, String code, String name, String format, int maxSeats, String status, UUID hostId, int version,
-			String gameEngine, String gameRoom, Instant createdAt, Instant startedAt, List<Integer> winners, Instant finishedAt) {
+			String gameEngine, String gameRoom, Instant createdAt, Instant startedAt, List<Integer> winners, Instant finishedAt,
+			String ruleLevel) {
 	}
 
 	/** deckVersionId is set once the game starts: the version the seat plays with. */
@@ -38,7 +39,7 @@ public class LobbyRepository {
 
 	private static final String LOBBY = """
 			SELECT id, code, name, format, max_seats, status, host_id, version, game_engine, game_room, created_at, started_at,
-			       winner_seats, finished_at
+			       winner_seats, finished_at, rule_level
 			  FROM play_lobbies
 			""";
 
@@ -57,9 +58,15 @@ public class LobbyRepository {
 	// ---- lobbies ----
 
 	/** Empty when the code is taken already, so the caller can draw another. */
+	/** As below, at the column's default rule level (strict). */
 	public Optional<UUID> insert(String code, String name, String format, int maxSeats, UUID hostId) {
+		return insert(code, name, format, maxSeats, hostId, LobbyRules.STRICT);
+	}
+
+	public Optional<UUID> insert(String code, String name, String format, int maxSeats, UUID hostId, String ruleLevel) {
 		return jdbc.sql("""
-				INSERT INTO play_lobbies (code, name, format, max_seats, host_id) VALUES (:code, :name, :format, :seats, :host)
+				INSERT INTO play_lobbies (code, name, format, max_seats, host_id, rule_level)
+				VALUES (:code, :name, :format, :seats, :host, :level)
 				ON CONFLICT (code) DO NOTHING RETURNING id
 				""")
 				.param("code", code)
@@ -67,8 +74,13 @@ public class LobbyRepository {
 				.param("format", format)
 				.param("seats", maxSeats)
 				.param("host", hostId)
+				.param("level", ruleLevel)
 				.query(UUID.class)
 				.optional();
+	}
+
+	public void setRuleLevel(UUID lobbyId, String ruleLevel) {
+		jdbc.sql("UPDATE play_lobbies SET rule_level = :level WHERE id = :id").param("level", ruleLevel).param("id", lobbyId).update();
 	}
 
 	public Optional<LobbyRow> find(String code) {
@@ -133,6 +145,18 @@ public class LobbyRepository {
 				       version = version + 1, updated_at = now()
 				 WHERE id = :id
 				""").param("id", lobbyId).param("winners", seats).update();
+	}
+
+	/** Stamps when the game began; the first time is kept. Nothing a browser sees changes, so no version bump. */
+	public void markBegun(UUID lobbyId) {
+		jdbc.sql("UPDATE play_lobbies SET game_begun_at = now() WHERE id = :id AND game_begun_at IS NULL").param("id", lobbyId).update();
+	}
+
+	/** Null until the bridge said the game began. */
+	public Instant gameBegunAt(UUID lobbyId) {
+		return jdbc.sql("SELECT game_begun_at FROM play_lobbies WHERE id = :id").param("id", lobbyId)
+				.query((rs, n) -> Optional.ofNullable(rs.getTimestamp("game_begun_at")).map(Timestamp::toInstant))
+				.single().orElse(null);
 	}
 
 	/** Closes every lobby, open or playing, that has not changed since the cutoff. Returns how many closed. */
@@ -221,6 +245,29 @@ public class LobbyRepository {
 				.optional();
 	}
 
+	/**
+	 * The same facts for every seat of a lobby that holds a deck, by seat number, each from the deck's latest version. A
+	 * seat whose deck is no longer its player's is left out.
+	 */
+	public Map<Integer, LobbyRules.DeckFacts> seatDeckFacts(UUID lobbyId) {
+		Map<Integer, LobbyRules.DeckFacts> result = new java.util.HashMap<>();
+		jdbc.sql("""
+				SELECT s.seat, d.deleted_at IS NOT NULL AS trashed, v.id AS version_id,
+				       (SELECT COUNT(*) FROM deck_version_cards dc WHERE dc.version_id = v.id AND dc.board = 'commander') AS commanders,
+				       COALESCE((SELECT SUM(dc.quantity) FROM deck_version_cards dc
+				                  WHERE dc.version_id = v.id AND dc.board IN ('commander', 'main')), 0) AS cards
+				  FROM play_seats s
+				  JOIN decks d ON d.id = s.deck_id AND d.owner_id = s.user_id
+				  LEFT JOIN LATERAL (SELECT x.id FROM deck_versions x WHERE x.deck_id = d.id ORDER BY x.version_number DESC LIMIT 1) v ON TRUE
+				 WHERE s.lobby_id = :lobby
+				""")
+				.param("lobby", lobbyId)
+				.query((rs, n) -> result.put(rs.getInt("seat"), new LobbyRules.DeckFacts(rs.getBoolean("trashed"),
+						rs.getObject("version_id", UUID.class), rs.getInt("commanders"), rs.getInt("cards"))))
+				.list();
+		return result;
+	}
+
 	/** Each seat's commanders, with the art the deck shows for them (the player's own when it has custom art). */
 	public List<CommanderRow> commanders(UUID lobbyId) {
 		return jdbc.sql("""
@@ -287,6 +334,7 @@ public class LobbyRepository {
 				rs.getTimestamp("created_at").toInstant(),
 				started == null ? null : started.toInstant(),
 				winners,
-				finished == null ? null : finished.toInstant());
+				finished == null ? null : finished.toInstant(),
+				rs.getString("rule_level"));
 	}
 }

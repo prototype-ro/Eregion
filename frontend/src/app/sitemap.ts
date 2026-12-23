@@ -2,8 +2,9 @@ import type { MetadataRoute } from "next";
 import { backendFetch } from "@/lib/backend";
 import { siteUrl } from "@/lib/siteUrl";
 
-// Rebuilt at most once an hour, so new public decks show up without a deploy.
-export const revalidate = 3600;
+// The deck list is fetched at most once an hour, so new public decks show up without a deploy. The page itself is made
+// per request: its links use the address the visitor came in on (lib/siteUrl.ts).
+const revalidate = 3600;
 
 interface PublicDeck {
   id: string;
@@ -12,7 +13,7 @@ interface PublicDeck {
 
 /** The fixed public pages plus the most recently published decks. */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const base = siteUrl();
+  const base = await siteUrl();
   const pages: MetadataRoute.Sitemap = ["", "/explore", "/privacy", "/terms"].map((path) => ({ url: `${base}${path}` }));
   try {
     const response = await backendFetch("/api/explore?limit=100", { next: { revalidate } });

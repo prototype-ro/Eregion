@@ -5,7 +5,9 @@
  */
 
 import * as THREE from "three";
+import type { CounterMark, MarkTone } from "@/lib/play/marks";
 import type { GameObject } from "@/lib/play/protocol";
+import { WORLD_INK, type World } from "@/lib/play/worlds";
 
 export const ACCENT = "#0b4e66";
 export const ACCENT_TINT = "#5db1cf";
@@ -15,6 +17,25 @@ export const GROUND = "#0a0a0a";
 export const SURFACE = "#141414";
 
 export type Tier = "small" | "normal";
+
+/** The colours a card's marks are drawn in: the world's shadow, light and fire, and the plain ink. */
+export interface MarkLook {
+  key: string;
+  deep: string;
+  accent: string;
+  hot: string;
+  ink: string;
+}
+
+export const markLook = (world: World): MarkLook => ({ key: world.key, deep: `rgb(${world.deep.join(",")})`, accent: world.accent, hot: world.hot, ink: WORLD_INK });
+
+/** A mark drawn for the screen, in device pixels: `pad` is the room around it for its shadow, at each side and below. */
+export interface MarkPicture {
+  texture: THREE.Texture;
+  width: number;
+  height: number;
+  pad: number;
+}
 
 /** The size a player's own card picture is redrawn at for the GPU. */
 const CARD_W = 500;
@@ -44,6 +65,11 @@ export function drawCover(context: CanvasRenderingContext2D, image: HTMLImageEle
 export function tierUrl(url: string, tier: Tier): string {
   if (tier === "small" && url.startsWith("https://cards.scryfall.io/normal/")) return url.replace("/normal/", "/small/");
   return url;
+}
+
+/** A picture decoded by createImageBitmap holds its pixels until it is closed. */
+function closeBitmap(texture: THREE.Texture): void {
+  (texture.image as { close?: () => void } | null)?.close?.();
 }
 
 interface Entry {
@@ -120,27 +146,76 @@ export class TextureBank {
     }
     const entry: Entry = { texture: null, failed: false, waiting: [done] };
     this.images.set(url, entry);
-    this.loader.load(
-      url,
-      (texture) => {
-        if (this.disposed) {
-          texture.dispose();
-          return;
-        }
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = this.anisotropy;
-        texture.generateMipmaps = true;
-        texture.minFilter = THREE.LinearMipmapLinearFilter;
-        entry.texture = texture;
-        for (const waiting of entry.waiting.splice(0)) waiting(texture);
-        this.onLoad();
-      },
-      undefined,
-      () => {
-        entry.failed = true;
-        for (const waiting of entry.waiting.splice(0)) waiting(null);
-      },
-    );
+    const ready = (texture: THREE.Texture): void => {
+      if (this.disposed) {
+        closeBitmap(texture);
+        texture.dispose();
+        return;
+      }
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = this.anisotropy;
+      texture.generateMipmaps = true;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      entry.texture = texture;
+      // Handed to the GPU ahead of the frame that first draws it, one picture a frame (warmNext).
+      this.toWarm.push(texture);
+      for (const waiting of entry.waiting.splice(0)) waiting(texture);
+      this.onLoad();
+    };
+    const failed = (): void => {
+      entry.failed = true;
+      for (const waiting of entry.waiting.splice(0)) waiting(null);
+    };
+    const classic = (): void => void this.loader.load(url, ready, undefined, failed);
+    // Decoded off the main thread where the browser can (createImageBitmap), so a picture never costs the frame it
+    // arrives in; anything that goes wrong there falls back to the plain image loader, which decides on its own.
+    if (typeof createImageBitmap !== "function" || typeof fetch !== "function" || url.startsWith("data:") || url.startsWith("blob:")) return classic();
+    fetch(url, { mode: "cors", credentials: "omit" })
+      .then((answer) => (answer.ok ? answer.blob() : Promise.reject(new Error(String(answer.status)))))
+      .then((blob) => createImageBitmap(blob, { imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none" }))
+      .then((bitmap) => {
+        const texture = new THREE.Texture(bitmap as unknown as HTMLImageElement);
+        // Turned over while it was decoded: the GPU cannot flip a bitmap on the way in.
+        texture.flipY = false;
+        texture.needsUpdate = true;
+        ready(texture);
+      })
+      .catch(() => {
+        if (!this.disposed) classic();
+      });
+  }
+
+  /** Pictures decoded and not yet handed to the GPU, and those let go of since. */
+  private readonly toWarm: THREE.Texture[] = [];
+  private readonly gone = new WeakSet<THREE.Texture>();
+
+  /**
+   * Hands one waiting picture to the GPU. The stage calls it once a frame, so a hand of new faces is uploaded over a
+   * few frames before the cards are shown instead of all in the frame that first draws them.
+   */
+  warmNext(renderer: THREE.WebGLRenderer): void {
+    while (this.toWarm.length > 0) {
+      const texture = this.toWarm.shift()!;
+      // Let go of meanwhile (trim): nothing to upload.
+      if (this.gone.has(texture)) continue;
+      renderer.initTexture(texture);
+      return;
+    }
+  }
+
+  /** Whether a picture is here already, ready to draw. */
+  has(url: string): boolean {
+    return !!this.images.get(url)?.texture;
+  }
+
+  /** The picture if it is here already, else null. Never starts a load. */
+  peek(url: string): THREE.Texture | null {
+    return this.images.get(url)?.texture ?? null;
+  }
+
+  /** Starts loading a picture nobody draws yet, so it is here when a card first shows it. */
+  preload(url: string): void {
+    if (!this.images.has(url)) this.image(url, () => {});
   }
 
   /** Loads a picture without making a texture of it, for pictures that are redrawn before they are used. */
@@ -478,6 +553,8 @@ export class TextureBank {
     for (const [url, entry] of this.images) {
       if (this.images.size <= cap) break;
       if (inUse.has(url) || !entry.texture) continue;
+      this.gone.add(entry.texture);
+      closeBitmap(entry.texture);
       entry.texture.dispose();
       this.images.delete(url);
     }
@@ -503,6 +580,177 @@ export class TextureBank {
     return { texture, aspect: width / height };
   }
 
+  private scratch: CanvasRenderingContext2D | null = null;
+
+  /** The width a text takes in a font, with its letters spaced by `spacing` pixels. */
+  private widthOf(text: string, font: string, spacing = 0): number {
+    this.scratch ??= document.createElement("canvas").getContext("2d");
+    const context = this.scratch;
+    if (!context) return text.length * 8;
+    context.font = font;
+    if ("letterSpacing" in context) (context as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${spacing}px`;
+    return context.measureText(text).width;
+  }
+
+  /** A picture drawn at the exact size it is shown at, so nothing is resampled and its edges stay sharp. */
+  private exact(key: string, width: number, height: number, draw: (context: CanvasRenderingContext2D) => void): THREE.Texture {
+    const texture = this.canvasTexture(key, width, height, draw);
+    texture.generateMipmaps = false;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.anisotropy = 1;
+    return texture;
+  }
+
+  /**
+   * The tab that hangs from a card's lower right: a square of the world's shadow holding power and toughness (or
+   * loyalty, or a count). No outline. Quiet while the figure is as printed; once it is raised or hurt the figure takes
+   * the world's light or its heat, and a line of that colour sits under the tab. Lowered is the quiet tab with the
+   * figure in the heat colour and no line: the line is for a raise and for damage. `h` is the tab's height in device
+   * pixels. The picture has room around the tab for its shadow: `pad` at each side and below, none above.
+   */
+  figureTab(text: string, tone: MarkTone, h: number, dpr: number, look: MarkLook): MarkPicture {
+    const font = `400 ${Math.round(h * 0.62)}px ${this.sans}`;
+    const parts = text.split("/");
+    const slash = this.widthOf("/", font);
+    const air = h * 0.08;
+    const widths = parts.map((part) => this.widthOf(part, font));
+    const inner = widths.reduce((sum, w) => sum + w, 0) + (parts.length - 1) * (slash + air * 2);
+    const body = Math.max(h, Math.ceil(inner + h * 0.72));
+    const pad = Math.round(h * 0.4);
+    const width = body + pad * 2;
+    const height = h + pad;
+    const colour = tone === "hurt" || tone === "lowered" ? look.hot : tone === "raised" ? look.accent : look.ink;
+    const texture = this.exact(`figure|${look.key}|${tone}|${h}|${text}`, width, height, (context) => {
+      context.save();
+      context.shadowColor = "rgba(0,0,0,0.6)";
+      context.shadowBlur = pad * 0.7;
+      context.shadowOffsetY = h * 0.14;
+      context.fillStyle = look.deep;
+      context.fillRect(pad, 0, body, h);
+      context.restore();
+      if (tone === "raised" || tone === "hurt") {
+        // The line under the tab, and its light falling below it only.
+        const line = Math.max(2, Math.round(2 * dpr));
+        context.save();
+        context.beginPath();
+        context.rect(0, h - line, width, pad + line);
+        context.clip();
+        context.shadowColor = colour;
+        context.shadowBlur = pad * 0.8;
+        context.shadowOffsetY = line;
+        context.fillStyle = colour;
+        context.fillRect(pad, h - line, body, line);
+        context.restore();
+      }
+      context.font = font;
+      context.textBaseline = "middle";
+      context.textAlign = "left";
+      context.fillStyle = colour;
+      let x = pad + (body - inner) / 2;
+      const y = h * 0.56;
+      const full = tone === "plain" ? 0.88 : 1;
+      parts.forEach((part, index) => {
+        if (index > 0) {
+          context.globalAlpha = full * 0.5;
+          context.fillText("/", x + air, y);
+          x += slash + air * 2;
+        }
+        context.globalAlpha = full;
+        context.fillText(part, x, y);
+        x += widths[index];
+      });
+      context.globalAlpha = 1;
+    });
+    return { texture, width, height, pad };
+  }
+
+  /**
+   * The counters that hang from a card's lower left: one tab for each kind, holding a small diamond (the world's
+   * light for +1/+1, plain for the rest), the count, and the counter's name in small capitals. Where the tabs with
+   * their names would be wider than `room`, the names are left out. Sizes are device pixels, as for `figureTab`.
+   */
+  counterTabs(counters: readonly CounterMark[], h: number, room: number, dpr: number, look: MarkLook): MarkPicture {
+    const tall = Math.round(h * 0.84);
+    const countFont = `400 ${Math.round(tall * 0.62)}px ${this.sans}`;
+    const nameFont = `500 ${Math.round(tall * 0.46)}px ${this.sans}`;
+    const spacing = tall * 0.46 * 0.07;
+    const side = tall * 0.34;
+    const gap = tall * 0.2;
+    const diamond = tall * 0.3;
+    const between = Math.max(1, Math.round(dpr));
+    const plan = (names: boolean) => {
+      const tabs = counters.map((one) => {
+        const count = this.widthOf(String(one.count), countFont);
+        const name = names ? this.widthOf(one.name.toUpperCase(), nameFont, spacing) : 0;
+        return { one, count, name, width: Math.ceil(side + diamond * 1.3 + gap * 0.7 + count + (names ? gap + name : 0) + side) };
+      });
+      return { tabs, total: tabs.reduce((sum, tab) => sum + tab.width, 0) + between * Math.max(0, tabs.length - 1) };
+    };
+    const named = plan(true);
+    const short = named.total > room;
+    const { tabs, total } = short ? plan(false) : named;
+    const pad = Math.round(h * 0.4);
+    const width = total + pad * 2;
+    const height = tall + pad;
+    const texture = this.exact(`counters|${look.key}|${h}|${short}|${counters.map((one) => `${one.name}=${one.count}`).join(",")}`, width, height, (context) => {
+      let x = pad;
+      for (const tab of tabs) {
+        context.save();
+        context.shadowColor = "rgba(0,0,0,0.6)";
+        context.shadowBlur = pad * 0.7;
+        context.shadowOffsetY = h * 0.14;
+        context.fillStyle = look.deep;
+        context.fillRect(x, 0, tab.width, tall);
+        context.restore();
+        const y = tall * 0.56;
+        context.save();
+        context.translate(x + side + diamond * 0.65, y);
+        context.rotate(Math.PI / 4);
+        context.fillStyle = tab.one.plus ? look.accent : look.ink;
+        context.fillRect(-diamond / 2, -diamond / 2, diamond, diamond);
+        context.restore();
+        context.textBaseline = "middle";
+        context.textAlign = "left";
+        context.fillStyle = look.ink;
+        if ("letterSpacing" in context) (context as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0px";
+        context.font = countFont;
+        const at = x + side + diamond * 1.3 + gap * 0.7;
+        context.fillText(String(tab.one.count), at, y);
+        if (tab.name > 0) {
+          context.font = nameFont;
+          if ("letterSpacing" in context) (context as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${spacing}px`;
+          context.globalAlpha = 0.72;
+          context.fillText(tab.one.name.toUpperCase(), at + tab.count + gap, y + tall * 0.02);
+          context.globalAlpha = 1;
+        }
+        x += tab.width + between;
+      }
+    });
+    return { texture, width, height, pad };
+  }
+
+  /**
+   * A soft light around a card, white so it can take any colour: clear where the card lies, fading outward. The card
+   * takes the middle 80 by 112 of its 128 by 160.
+   */
+  halo(): THREE.Texture {
+    return this.canvasTexture("halo", 128, 160, (context) => {
+      context.shadowColor = "#ffffff";
+      context.fillStyle = "#ffffff";
+      for (const blur of [20, 9]) {
+        context.shadowBlur = blur;
+        roundRect(context, 25, 25, 78, 110, 5);
+        context.fill();
+      }
+      context.shadowBlur = 0;
+      context.globalCompositeOperation = "destination-out";
+      roundRect(context, 28, 28, 72, 104, 4);
+      context.fill();
+      context.globalCompositeOperation = "source-over";
+    });
+  }
+
   /** The soft shadow under a card. */
   shadow(): THREE.Texture {
     return this.canvasTexture("shadow", 128, 128, (context) => {
@@ -517,10 +765,151 @@ export class TextureBank {
 
   dispose(): void {
     this.disposed = true;
-    for (const entry of this.images.values()) entry.texture?.dispose();
+    for (const entry of this.images.values()) {
+      if (entry.texture) closeBitmap(entry.texture);
+      entry.texture?.dispose();
+    }
+    this.toWarm.length = 0;
     for (const texture of this.made.values()) texture.dispose();
     this.images.clear();
     this.made.clear();
     this.raws.clear();
   }
+}
+
+/** What remembers which picture a card is showing, so the same one is not asked for twice. */
+export interface FaceSlot {
+  textureKey: string;
+  imageOf: string;
+  /**
+   * A card shown for the first time whose picture is not here yet: it is kept out of sight until `until` (the table's
+   * clock, performance.now()) for the picture to arrive, so it does not show as a plain frame for a few frames and then
+   * change. `frame` makes the plain frame it shows when the picture is late. Null once the picture came or the wait is over.
+   */
+  artWait?: { until: number; frame: () => THREE.Texture } | null;
+}
+
+/** How long a card shown for the first time is held for its picture. Short: nothing the player is asked waits on it. */
+export const ART_HOLD_MS = 150;
+
+/**
+ * Whether a card is still held out of sight for its picture (dressFace). When the wait runs out the card takes its
+ * plain frame and shows; `mayDraw` lets the caller spread those frames over a few ticks (each is a canvas drawn now).
+ */
+export function artHeld(slot: FaceSlot, material: THREE.Material & { map: THREE.Texture | null }, now: number, mayDraw: () => boolean = () => true): boolean {
+  const wait = slot.artWait;
+  if (!wait) return false;
+  if (now < wait.until || !mayDraw()) return true;
+  slot.artWait = null;
+  material.map = wait.frame();
+  material.needsUpdate = true;
+  return false;
+}
+
+/** The address of the Scryfall picture a card of this width is drawn with: the small size where that is enough. */
+export function scryfallFace(normal: string, px: number, dpr: number): string {
+  return tierUrl(normal, px * dpr > 150 ? "normal" : "small");
+}
+
+/**
+ * Starts loading the picture a card will be drawn with (as dressFace chooses it), before any card shows it: called
+ * as soon as a snapshot names the card. A card with no picture, or a hidden one, needs nothing.
+ */
+export function preloadFace(bank: TextureBank, object: GameObject | null, sleeve: string | null | undefined, px: number, dpr: number): void {
+  if (!object || (object.faceDown && !object.name)) {
+    if (sleeve) bank.sleeve(sleeve, () => {});
+    return;
+  }
+  const normal = object.image?.normal;
+  if (!normal) return;
+  if (!isScryfall(normal)) bank.custom(object, normal, () => {});
+  else bank.preload(scryfallFace(normal, px, dpr));
+}
+
+/**
+ * Puts the right picture on a card: the owner's sleeve for a hidden card, the plain frame for a card with no picture,
+ * the player's own art fitted to the card, or Scryfall's picture in the size it is drawn at. Pictures arrive later;
+ * `changed` is called when one does. Shared by the old table and the painted battlefield.
+ */
+export function dressFace(bank: TextureBank, slot: FaceSlot, material: THREE.Material & { map: THREE.Texture | null }, want: { face: GameObject | null; sleeve?: string | null; px: number }, dpr: number, changed: () => void, /** The caller holds a card shown for the first time out of sight for its picture (artHeld). */ holdForArt = false): void {
+  const object = want.face;
+  if (!object) {
+    // A hidden card shows its owner's sleeve; Eregion's own back until that is loaded, and when there is none.
+    const key = `back:${want.sleeve ?? ""}`;
+    if (slot.textureKey !== key) {
+      slot.textureKey = key;
+      slot.imageOf = "";
+      slot.artWait = null;
+      material.map = bank.back();
+      material.needsUpdate = true;
+      if (want.sleeve) {
+        bank.sleeve(want.sleeve, (texture) => {
+          if (slot.textureKey !== key || !texture) return;
+          material.map = texture;
+          material.needsUpdate = true;
+          changed();
+        });
+      }
+    }
+    return;
+  }
+  // A card image without a picture address (a lobby card with no art) draws the plain frame too.
+  if (!object.image || !object.image.normal) {
+    const key = `frame:${object.name}:${object.rulesText}:${object.power}/${object.toughness}`;
+    if (slot.textureKey !== key) {
+      slot.textureKey = key;
+      slot.imageOf = "";
+      slot.artWait = null;
+      material.map = bank.frame(object, true);
+      material.needsUpdate = true;
+    }
+    return;
+  }
+  if (!isScryfall(object.image.normal)) {
+    // A player's own art: one size, fitted to the card by the bank.
+    const key = `custom:${object.image.normal}:${object.name}`;
+    if (slot.textureKey === key) return;
+    slot.textureKey = key;
+    slot.imageOf = object.image.normal;
+    slot.artWait = null;
+    material.map = bank.frame(object, false);
+    material.needsUpdate = true;
+    bank.custom(object, object.image.normal, (texture) => {
+      if (slot.textureKey !== key) return;
+      material.map = texture ?? bank.frame(object, true);
+      material.needsUpdate = true;
+      changed();
+    });
+    return;
+  }
+  const url = scryfallFace(object.image.normal, want.px, dpr);
+  const normalUrl = object.image.normal;
+  // The larger picture of the same card is never traded back for the smaller one.
+  if (slot.textureKey === url || (slot.textureKey === normalUrl && slot.imageOf === normalUrl)) return;
+  const sameCard = slot.imageOf === normalUrl;
+  const fresh = slot.textureKey === "";
+  slot.textureKey = url;
+  slot.imageOf = normalUrl;
+  slot.artWait = null;
+  if (!sameCard && !bank.has(url)) {
+    // The same card's other size, when that is here already, stands in: no plain frame, no wait.
+    const other = bank.peek(url === normalUrl ? tierUrl(normalUrl, "small") : normalUrl);
+    if (other) material.map = other;
+    else if (fresh && holdForArt) {
+      // A card shown for the first time waits a moment, unseen, for its picture (artHeld): preloading usually has it
+      // here by now. Its plain frame is drawn only if the picture is late.
+      slot.artWait = { until: performance.now() + ART_HOLD_MS, frame: () => bank.frame(object, true) };
+    } else {
+      // A card already in sight that became another: until the picture arrives it is its plain frame with its words.
+      material.map = bank.frame(object, true);
+    }
+    material.needsUpdate = true;
+  }
+  bank.image(url, (texture) => {
+    if (slot.textureKey !== url) return;
+    slot.artWait = null;
+    material.map = texture ?? bank.frame(object, true);
+    material.needsUpdate = true;
+    changed();
+  });
 }

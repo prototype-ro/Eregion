@@ -1,0 +1,994 @@
+/*
+ * The actions lab board. It reuses the table's own "Smoke" classes (play-table.css) for type, answers and bands, and
+ * adds only what the table does not have yet: cards laid on the plate, the casting spot, the spotlight, choices at the
+ * card, piles. No boxes, no borders, no rounded shapes, no blur: shadow from the world's own deepest colour, and the
+ * cards' real drop shadows from the plate's light (upper left).
+ */
+
+.play-table.al-board {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  overflow: hidden;
+  flex: none;
+}
+
+.al-plate {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.al-band-bottom {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 15;
+  pointer-events: none;
+  background: linear-gradient(to top, rgba(var(--w-deep), 0.96) 0%, rgba(var(--w-deep), 0.86) 46%, rgba(var(--w-deep), 0) 100%);
+}
+.al-dim {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  transition: background 0.3s;
+}
+
+.al-accent {
+  color: var(--w-accent);
+}
+.al-hot {
+  color: var(--w-hot);
+}
+.al-dimtext {
+  opacity: 0.6;
+}
+.al-diamond {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  flex: none;
+  margin-right: 0.45em;
+  vertical-align: 0.15em;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+.al-pulse {
+  animation: al-pulse 1.1s ease-in-out infinite alternate;
+}
+@keyframes al-pulse {
+  from {
+    opacity: 0.25;
+  }
+}
+
+/* ---- Cards on the ground ---- */
+
+.al-item {
+  position: absolute;
+  cursor: pointer;
+  transition:
+    top 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+    left 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.al-card {
+  position: absolute;
+  display: block;
+  border-radius: 4.5% / 3.3%;
+  background-color: rgb(var(--w-deep));
+  background-position: center;
+  background-size: cover;
+  /* The plate's light comes from the upper left: a contact shadow and a longer soft one to the lower right. */
+  box-shadow:
+    1px 2px 2px rgba(0, 0, 0, 0.55),
+    6px 10px 16px rgba(0, 0, 0, 0.5);
+}
+.al-card[data-layer] {
+  filter: brightness(0.7);
+}
+.al-card-big {
+  box-shadow:
+    2px 4px 4px rgba(0, 0, 0, 0.5),
+    14px 26px 40px rgba(0, 0, 0, 0.6);
+}
+.al-item:hover .al-card:last-of-type {
+  filter: brightness(1.12);
+}
+/* Can be played or chosen: a hairline of the world's light around the card, a little above the ground. */
+.al-item[data-lit] .al-card:not([data-layer]) {
+  outline: 1.5px solid var(--w-accent);
+  outline-offset: 2px;
+}
+.al-item[data-lit] {
+  translate: -1px -3px;
+}
+.al-item[data-target] .al-card:not([data-layer]) {
+  outline: 2px solid var(--w-hot);
+  outline-offset: 2px;
+}
+.al-item[data-announced] .al-card:not([data-layer]),
+.al-card[data-announced] {
+  animation: al-announce 0.9s ease-in-out 3 alternate;
+}
+@keyframes al-announce {
+  from {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
+  to {
+    outline: 2px solid var(--w-accent);
+    outline-offset: 6px;
+  }
+}
+.al-item[data-dies] {
+  animation: al-die var(--linger, 2400ms) ease-in forwards;
+}
+@keyframes al-die {
+  0%,
+  45% {
+    opacity: 1;
+    filter: none;
+  }
+  100% {
+    opacity: 0.18;
+    filter: grayscale(1) brightness(0.6);
+    translate: 0 8px;
+  }
+}
+.al-item[data-new] .al-card:not([data-layer]) {
+  animation: al-new 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+  outline: 1.5px solid var(--w-accent);
+  outline-offset: 3px;
+}
+@keyframes al-new {
+  from {
+    opacity: 0;
+    transform: scale(1.25) translateY(-14px);
+  }
+}
+.al-item[data-attacking] .al-card:not([data-layer]) {
+  outline: 2px solid var(--w-hot);
+  outline-offset: 2px;
+}
+
+/* K1: the hanging tab under a card. */
+.al-tab {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 1px 6px 2px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  color: var(--ink);
+  background: rgb(var(--w-deep));
+  transform: translateX(-50%);
+}
+.al-tab[data-lit="hot"] {
+  box-shadow: inset 0 -1px 0 var(--w-hot);
+  color: var(--w-hot);
+}
+.al-tab[data-lit="accent"] {
+  box-shadow: inset 0 -1px 0 var(--w-accent);
+  color: var(--w-accent);
+}
+.al-tab-count {
+  color: var(--w-accent);
+}
+.al-tab-counter {
+  opacity: 0.8;
+}
+.al-numeral {
+  position: absolute;
+  bottom: -4px;
+  color: var(--ink);
+  text-shadow: 0 2px 8px rgb(var(--w-deep));
+}
+.al-hitnum {
+  position: absolute;
+  top: -14px;
+  right: -10px;
+  font-size: 34px;
+  color: var(--w-hot);
+  text-shadow: 0 2px 10px rgb(var(--w-deep));
+  animation: play-rise 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.al-under,
+.al-over {
+  position: absolute;
+  left: 50%;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  text-shadow: 0 1px 6px rgb(var(--w-deep));
+}
+.al-under {
+  top: calc(100% + 18px);
+}
+.al-over {
+  bottom: calc(100% + 6px);
+  color: var(--w-accent);
+}
+.al-readout {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 5;
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  background: rgba(var(--w-deep), 0.92);
+}
+.al-stepper {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  background: rgba(var(--w-deep), 0.92);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.al-stepper .play-num {
+  min-width: 3.2em;
+  font-size: 20px;
+  text-align: center;
+}
+.al-of {
+  font-size: 0.6em;
+  opacity: 0.6;
+}
+
+/* Library and graveyard. */
+.al-pile {
+  position: absolute;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 4.5% / 3.3%;
+  background-position: center;
+  background-size: cover;
+}
+.al-library {
+  background: rgba(var(--w-deep), 0.78);
+  box-shadow: 1px 2px 2px rgba(0, 0, 0, 0.5);
+}
+.al-library .play-num {
+  font-size: 20px;
+}
+.al-library .play-caps {
+  font-size: 9px;
+  opacity: 0.55;
+}
+.al-grave {
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.al-grave[style*="url"] {
+  box-shadow: 1px 2px 2px rgba(0, 0, 0, 0.5);
+  filter: grayscale(0.4) brightness(0.8);
+}
+.al-grave .play-caps {
+  font-size: 8px;
+  opacity: 0.45;
+}
+
+/* ---- Hand ---- */
+
+.al-hand-card {
+  position: absolute;
+  z-index: 25;
+  border-radius: 4.5% / 3.3%;
+  background-color: rgb(var(--w-deep));
+  background-size: cover;
+  box-shadow:
+    1px 2px 3px rgba(0, 0, 0, 0.6),
+    8px 14px 22px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  touch-action: none;
+  transform-origin: 50% 120%;
+  transition:
+    top 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    left 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    filter 0.15s;
+  filter: brightness(0.72);
+}
+.al-hand-card[data-can] {
+  filter: none;
+  box-shadow:
+    0 -2px 0 var(--w-accent),
+    1px 2px 3px rgba(0, 0, 0, 0.6),
+    8px 14px 22px rgba(0, 0, 0, 0.5);
+}
+.al-hand-card:hover {
+  z-index: 27;
+  translate: 0 -18px;
+  filter: none;
+}
+.al-hand-card[data-armed] {
+  z-index: 27;
+  filter: none;
+  box-shadow:
+    0 0 0 2px var(--w-accent),
+    1px 2px 3px rgba(0, 0, 0, 0.6),
+    10px 20px 30px rgba(0, 0, 0, 0.6);
+}
+.al-hand-card[data-discard] {
+  filter: none;
+  box-shadow:
+    0 -2px 0 var(--w-hot),
+    1px 2px 3px rgba(0, 0, 0, 0.6),
+    10px 20px 30px rgba(0, 0, 0, 0.6);
+}
+.al-hand-card[data-drawn] {
+  filter: none;
+  animation: al-new 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+/* Press and hold: a line that fills across the card's foot. */
+.al-holdline {
+  position: absolute;
+  right: 0;
+  bottom: -7px;
+  left: 0;
+  height: 2px;
+  background: var(--w-accent);
+  transform: scaleX(0.55);
+  transform-origin: left;
+}
+.al-holdline[data-run] {
+  animation: al-fill 0.52s linear both;
+}
+@keyframes al-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.al-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  display: none;
+  width: 90px;
+  height: 126px;
+  border-radius: 4.5% / 3.3%;
+  background-size: cover;
+  box-shadow: 18px 30px 40px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+.al-handcount {
+  position: absolute;
+  z-index: 26;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  text-shadow: 0 1px 6px rgb(var(--w-deep));
+}
+.al-handcount-wide {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.al-handcount-n {
+  font-size: 34px;
+}
+.al-handcount[data-over] {
+  color: var(--w-hot);
+}
+.al-handcount .play-num {
+  font-size: 20px;
+}
+.al-handcount-wide .al-handcount-n {
+  font-size: 34px;
+}
+
+/* ---- Casting spot ---- */
+
+.al-casting {
+  position: absolute;
+  z-index: 36;
+  animation: play-rise 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.al-casting-side {
+  position: absolute;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: max-content;
+  max-width: 300px;
+  padding: 14px 18px;
+  margin: -14px -18px;
+  text-align: right;
+  text-shadow: 0 1px 8px rgb(var(--w-deep));
+  background: radial-gradient(ellipse 75% 75% at 50% 50%, rgba(var(--w-deep), 0.94) 50%, rgba(var(--w-deep), 0.75) 75%, rgba(var(--w-deep), 0) 100%);
+}
+.al-casting-side[data-side="below"] {
+  align-items: center;
+  max-width: 92vw;
+  text-align: center;
+  transform: translateX(-50%);
+}
+.al-cast-name {
+  font-size: 19px;
+  line-height: 1.2;
+}
+.al-cast-note {
+  padding-top: 3px;
+  font-size: 13px;
+  color: var(--w-accent);
+}
+.al-cast-cost {
+  padding-top: 4px;
+  font-size: 17px;
+}
+.al-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 22px;
+  padding-top: 4px;
+}
+.al-casting-side[data-side="below"] .al-acts,
+.al-acts-centre {
+  justify-content: center;
+}
+
+/* Arm: the field invites the second click. A darkening of the ground, no outline. */
+.al-invite {
+  position: absolute;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--w-accent);
+  background: radial-gradient(closest-side, rgba(var(--w-deep), 0.7), rgba(var(--w-deep), 0.25) 70%, transparent);
+  cursor: pointer;
+  animation: play-rise 0.25s both;
+}
+.al-invite:hover {
+  background: radial-gradient(closest-side, rgba(var(--w-deep), 0.82), rgba(var(--w-deep), 0.35) 70%, transparent);
+}
+
+/* ---- Questions at the card, in a focus panel, near the top ---- */
+
+.al-at,
+.al-focus,
+.al-instruct,
+.al-menu {
+  position: absolute;
+  z-index: 40;
+  animation: play-rise 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+/* Smoke behind type: the world's shadow, thinning toward the edges, no box. */
+.al-at {
+  padding: 16px 22px 14px;
+  background: radial-gradient(ellipse 70% 70% at 50% 50%, rgba(var(--w-deep), 0.95) 55%, rgba(var(--w-deep), 0.82) 78%, rgba(var(--w-deep), 0) 100%);
+}
+.al-menu {
+  width: 250px;
+  padding: 10px 16px 8px;
+  background: rgba(var(--w-deep), 0.96);
+}
+.al-menu-sub {
+  padding: 2px 0 4px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+.al-focus {
+  left: 50%;
+  display: flex;
+  align-items: flex-start;
+  gap: 30px;
+  width: min(720px, calc(100% - 24px));
+  padding: 30px 40px;
+  background: radial-gradient(ellipse 60% 60% at 50% 50%, rgba(var(--w-deep), 0.96) 50%, rgba(var(--w-deep), 0.7) 80%, rgba(var(--w-deep), 0) 100%);
+  transform: translateX(-50%);
+}
+.al-focus[data-narrow] {
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+}
+.al-focus-card {
+  position: relative;
+  flex: none;
+}
+.al-focus-body {
+  min-width: 0;
+  flex: 1;
+}
+.al-focus-title,
+.al-instruct-title {
+  padding: 2px 0 6px;
+  font-size: 18px;
+  line-height: 1.25;
+}
+.al-instruct {
+  left: 50%;
+  width: min(560px, calc(100% - 20px));
+  padding: 8px 20px 18px;
+  text-align: center;
+  background: radial-gradient(ellipse 60% 75% at 50% 40%, rgba(var(--w-deep), 0.92) 40%, rgba(var(--w-deep), 0) 100%);
+  transform: translateX(-50%);
+}
+.al-opt {
+  font-size: 14px;
+}
+.al-opt[data-big] {
+  min-height: 46px;
+  font-size: 15px;
+}
+.al-opt-name {
+  display: block;
+  color: var(--ink);
+}
+.al-opt-rest {
+  display: block;
+  font-size: 12.5px;
+  opacity: 0.62;
+}
+.al-opt-cost {
+  flex: none;
+  font-size: 18px;
+  color: var(--w-hot);
+}
+.al-check {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 55%, transparent);
+  transform: rotate(45deg);
+}
+.al-check[data-on] {
+  background: var(--w-accent);
+  box-shadow: none;
+}
+.al-opt[aria-pressed="true"]::before {
+  display: none;
+}
+.al-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 18px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+.al-sum-line {
+  font-size: 13px;
+}
+.al-sum-n {
+  font-size: 22px;
+  color: var(--w-hot);
+}
+
+/* Mana colours around a land: the mana symbols themselves, a name under each, the key beside. */
+.al-symbols {
+  position: absolute;
+  inset: 0;
+  z-index: 41;
+  pointer-events: none;
+}
+.al-symbol {
+  position: absolute;
+  display: flex;
+  min-width: 48px;
+  min-height: 48px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px;
+  color: var(--ink);
+  background: radial-gradient(closest-side, rgba(var(--w-deep), 0.92) 55%, rgba(var(--w-deep), 0) 100%);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: pointer;
+  animation: al-pop 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.al-symbol > .ms {
+  font-size: 28px;
+  transition: transform 0.12s;
+}
+.al-symbol:hover > .ms,
+.al-symbol:focus-visible > .ms {
+  transform: scale(1.18);
+}
+.al-symbol .play-caps {
+  font-size: 9.5px;
+}
+.al-symbol .play-key {
+  position: absolute;
+  top: 2px;
+  right: -2px;
+}
+@keyframes al-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -30%) scale(0.7);
+  }
+}
+
+/* ---- Spotlight ---- */
+
+.al-spot-card {
+  z-index: 40;
+  animation: al-spot 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.al-spot-card[data-resolved] {
+  animation:
+    al-spot 0.35s cubic-bezier(0.16, 1, 0.3, 1) both,
+    al-linger var(--linger) ease-in forwards;
+}
+.al-spot-rest {
+  filter: brightness(0.55);
+}
+@keyframes al-spot {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+}
+@keyframes al-linger {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.25;
+  }
+}
+.al-spot-kind {
+  position: absolute;
+  z-index: 40;
+  text-align: center;
+  color: var(--w-accent);
+}
+.al-spot-text {
+  position: absolute;
+  z-index: 40;
+  padding: 16px 22px 18px;
+  margin: -16px -22px;
+  background: radial-gradient(ellipse 72% 72% at 45% 50%, rgba(var(--w-deep), 0.94) 50%, rgba(var(--w-deep), 0.72) 76%, rgba(var(--w-deep), 0) 100%);
+  text-shadow: 0 1px 10px rgb(var(--w-deep));
+  animation: play-rise 0.3s 0.05s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.al-spot-text[data-resolved] {
+  animation:
+    play-rise 0.3s cubic-bezier(0.16, 1, 0.3, 1) both,
+    al-linger var(--linger) ease-in forwards;
+}
+.al-spot-name {
+  padding-top: 2px;
+  font-size: clamp(20px, 2.6vh, 28px);
+  line-height: 1.15;
+}
+.al-spot-rules {
+  padding-top: 6px;
+  font-size: 14px;
+  line-height: 1.4;
+  opacity: 0.85;
+}
+.al-spot-modes {
+  padding-top: 6px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.al-spot-modes .al-diamond {
+  color: var(--w-accent);
+}
+.al-spot-target {
+  padding-top: 6px;
+  font-size: 13px;
+  color: var(--w-hot);
+}
+.al-spot-status {
+  padding-top: 10px;
+  font-size: var(--caps);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--w-accent);
+}
+.al-spot-result {
+  padding-top: 10px;
+  font-size: 15px;
+  color: var(--w-accent);
+}
+.al-waitline {
+  display: block;
+  width: 100%;
+  height: 1px;
+  margin-top: 6px;
+  background: linear-gradient(to right, transparent, var(--w-accent), transparent) no-repeat;
+  background-size: 40% 100%;
+  animation: al-run 1.6s linear infinite;
+}
+@keyframes al-run {
+  from {
+    background-position: -60% 0;
+  }
+  to {
+    background-position: 160% 0;
+  }
+}
+.al-spot-text .al-acts {
+  justify-content: flex-start;
+  padding-top: 8px;
+}
+
+.al-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 38;
+  pointer-events: none;
+}
+.al-line-under {
+  fill: none;
+  stroke: rgba(var(--w-deep), 0.7);
+  stroke-width: 4;
+}
+.al-line {
+  fill: none;
+  stroke: var(--w-accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 600;
+  animation: al-draw 0.6s ease-out both;
+}
+.al-line[data-hot] {
+  stroke: var(--w-hot);
+}
+.al-line-end[data-hot] {
+  fill: var(--w-hot);
+}
+.al-line-end {
+  fill: var(--w-accent);
+}
+@keyframes al-draw {
+  from {
+    stroke-dashoffset: 600;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Today's stack column at the right edge. */
+.al-column {
+  position: absolute;
+  z-index: 12;
+  text-align: right;
+}
+.al-column::before {
+  position: absolute;
+  inset: -40px -28px -40px -24px;
+  z-index: -1;
+  background: linear-gradient(to left, rgba(var(--w-deep), 0.9) 0%, rgba(var(--w-deep), 0.75) 58%, rgba(var(--w-deep), 0) 100%);
+  content: "";
+  pointer-events: none;
+}
+.al-column-entry {
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+}
+.al-column-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  background-position: 50% 18%;
+  background-size: 112% auto;
+}
+.al-column-entry[data-first] .al-column-thumb {
+  box-shadow: 0 -1px 0 var(--w-accent);
+}
+.al-column-name {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 16px;
+}
+.al-column-facts {
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+/* Announcement banner under the top band. */
+.al-banner {
+  position: absolute;
+  left: 50%;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(620px, calc(100% - 20px));
+  padding: 10px 26px 16px;
+  background: radial-gradient(ellipse 62% 80% at 50% 35%, rgba(var(--w-deep), 0.95) 45%, rgba(var(--w-deep), 0) 100%);
+  transform: translateX(-50%);
+  animation:
+    al-banner 0.35s cubic-bezier(0.16, 1, 0.3, 1) both,
+    al-banner-out var(--linger) ease-in forwards;
+}
+@keyframes al-banner {
+  from {
+    opacity: 0;
+    translate: 0 -10px;
+  }
+}
+@keyframes al-banner-out {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.55;
+  }
+}
+.al-banner-art {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  background-position: 50% 20%;
+  background-size: 190% auto;
+  box-shadow: 2px 4px 8px rgba(0, 0, 0, 0.6);
+}
+.al-banner-title {
+  font-size: 16px;
+}
+.al-banner-text {
+  display: block;
+  padding-top: 1px;
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+/* ---- Discard by spreading the hand ---- */
+
+.al-spread {
+  position: absolute;
+  inset: 0;
+  z-index: 42;
+  pointer-events: none;
+}
+.al-spread > * {
+  pointer-events: auto;
+}
+.al-spread-card {
+  cursor: pointer;
+  transition: top 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.al-spread-card:hover {
+  translate: 0 -6px;
+}
+.al-spread-card[data-discard] {
+  filter: brightness(0.55);
+  box-shadow:
+    0 -2px 0 var(--w-hot),
+    2px 4px 4px rgba(0, 0, 0, 0.5);
+}
+.al-spread-card[data-discard] .al-under {
+  top: calc(100% + 4px);
+  filter: none;
+}
+
+/* ---- Lower band ---- */
+
+.al-ask {
+  position: absolute;
+  z-index: 28;
+}
+.al-ask-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.al-drain {
+  position: absolute;
+  right: 0;
+  bottom: 6px;
+  left: 0;
+  height: 1px;
+  background: var(--ink);
+  opacity: 0.5;
+  transform-origin: left;
+  animation: al-drain linear forwards;
+}
+@keyframes al-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+.al-who {
+  display: inline-flex;
+  align-items: center;
+}
+.al-log {
+  position: absolute;
+  z-index: 20;
+  max-width: 34%;
+}
+.al-own {
+  z-index: 26;
+}
+.al-own[data-narrow] .play-own-life {
+  font-size: 28px;
+}
+.al-board .play-ask[data-narrow="true"] .play-ask-text {
+  text-align: left;
+}
+.al-board .play-ask[data-narrow="true"] .play-ask-row {
+  justify-content: space-between;
+}
+@media (max-width: 719px) {
+  .al-spot-name {
+    font-size: 19px;
+  }
+  .al-spot-rules,
+  .al-spot-modes {
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .al-board *,
+  .al-board *::before {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+  }
+}
+
+/* Mana colours in the focus panel: the symbols large, side by side. */
+.al-symrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  padding-top: 10px;
+}
+.al-symbol.al-symbol-big {
+  position: relative;
+  min-width: 72px;
+  min-height: 80px;
+  background: none;
+  transform: none;
+  animation: play-rise 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.al-symbol-big > .ms {
+  font-size: 44px;
+}
+.al-symbol-big .play-caps {
+  font-size: 10.5px;
+}
+
+/* On a phone a question that opens a list rises over the corner, and the shadow rises with it. */
+.al-board .play-ask[data-open="true"][data-narrow="true"] {
+  z-index: 29;
+  padding-top: 26px;
+  background: linear-gradient(to top, rgba(var(--w-deep), 0.97) 0%, rgba(var(--w-deep), 0.95) calc(100% - 26px), rgba(var(--w-deep), 0) 100%);
+}
+.al-at {
+  background: radial-gradient(ellipse 85% 85% at 50% 50%, rgba(var(--w-deep), 0.95) 60%, rgba(var(--w-deep), 0.85) 80%, rgba(var(--w-deep), 0) 100%);
+}
+.al-instruct {
+  background: radial-gradient(ellipse 65% 80% at 50% 40%, rgba(var(--w-deep), 0.95) 50%, rgba(var(--w-deep), 0) 100%);
+}
+.al-casting-side button,
+.al-casting-side .play-act {
+  pointer-events: auto;
+}

@@ -41,7 +41,7 @@ class DigestServiceTest extends PostgresTest {
 		FollowRepository follows = new FollowRepository(jdbc);
 		List<Mail> sent = new ArrayList<>();
 		Mailer mailer = (to, subject, body) -> sent.add(new Mail(to, subject, body));
-		DigestService digest = new DigestService(follows, mailer, new AdvisoryLock(dataSource), "https://eregion.example");
+		DigestService digest = new DigestService(follows, mailer, new AdvisoryLock(dataSource), io.eregion.config.PublicSite.fixed("https://eregion.example"));
 
 		assertThat(follows.follow(fan, deck)).isTrue();
 		assertThat(follows.follow(owner, deck)).as("nobody follows their own deck").isFalse();

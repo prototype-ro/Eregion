@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useState } from "react";
 import { t } from "@/lib/play/copy";
 import type { LobbySeat } from "@/lib/play/lobby";
+import { deckProblemText } from "@/lib/play/lobbyCopy";
 import { btn, STD_TAG } from "@/lib/ui";
 import { MatThumb } from "../look/LookPreview";
 
@@ -63,6 +64,18 @@ export function SeatCard({ seat, host, canKick, busy, onKick, onLook }: { seat: 
             <>
               <p className="mt-2 break-words text-[15px] text-ink">{seat.deckName}</p>
               {seat.commanders.length > 0 && <p className="mt-0.5 break-words text-[13px] text-muted">{seat.commanders.map((commander) => commander.name).join(" and ")}</p>}
+              {seat.deckPlayable === false && (
+                <div className="mt-3 border-l-2 border-danger-line pl-3 text-[13px] leading-snug">
+                  <p className="font-semibold text-danger">{t("lobby.deck.notPlayable")}</p>
+                  <ul className="mt-1 flex flex-col gap-1 text-ink">
+                    {(seat.deckProblems.length > 0 ? seat.deckProblems.map(deckProblemText) : [t("lobby.deck.problem.other")]).map((line) => (
+                      <li key={line} className="break-words">
+                        {line}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </>
           ) : (
             <p className="mt-2 text-[15px] text-muted">{t("lobby.seat.noDeck")}</p>

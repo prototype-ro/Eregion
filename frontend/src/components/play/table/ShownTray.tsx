@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { t } from "@/lib/play/copy";
 import type { GameObject, Prompt } from "@/lib/play/protocol";
 import type { Selection } from "@/lib/play/selection";
-import { btn } from "@/lib/ui";
 import { CardPicture } from "./CardPanel";
 
 interface Props {
@@ -51,7 +51,7 @@ export function ShownTray({ prompt, selection, narrow, top, pick, choosePile, on
   const [folded, setFolded] = useState(false);
   if (prompt.shown.length === 0) return null;
   const wide = narrow ? 86 : 124;
-  const title = prompt.kind === "piles" ? "Choose a pile" : prompt.kind === "order" ? "Cards to order" : "Choose from these cards";
+  const title = prompt.kind === "piles" ? t("table.shown.piles") : prompt.kind === "order" ? t("table.shown.order") : t("table.shown.pick");
 
   const card = (object: GameObject, ids: string[], canPick: boolean, width = wide) => {
     const chosen = ids.filter((id) => selection.picks.includes(id)).length;
@@ -61,7 +61,8 @@ export function ShownTray({ prompt, selection, narrow, top, pick, choosePile, on
         <button
           type="button"
           aria-pressed={canPick ? on : undefined}
-          className={`block w-full rounded-[7%] border-2 p-0.5 text-left outline-offset-2 transition-colors focus-visible:outline-2 focus-visible:outline-accent-text ${on ? "border-ink" : canPick ? "border-transparent hover:border-accent-text" : "border-transparent"}`}
+          className="block w-full p-0.5 text-left transition-shadow"
+          style={on ? { boxShadow: "0 0 0 1px var(--w-accent), 0 0 18px -2px var(--w-accent)" } : undefined}
           onClick={() => {
             if (!canPick) return onInspect(object);
             // One more copy of this card while there is one; when all are chosen, they are put back.
@@ -87,29 +88,27 @@ export function ShownTray({ prompt, selection, narrow, top, pick, choosePile, on
 
   return (
     <section
-      className="play-panel play-rise absolute z-30 flex flex-col gap-2 px-3 py-2.5"
+      className="play-panel play-rise absolute z-30 flex flex-col gap-1 px-5 pt-1 pb-4"
       style={narrow ? { left: 6, right: 6, top: top + 6, maxHeight: folded ? undefined : "50%" } : { left: "50%", top: top + 14, width: "min(920px, 62%)", transform: "translateX(-50%)", maxHeight: folded ? undefined : "58%" }}
       aria-label={title}
     >
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-[13px] font-semibold">
-          {title} <span className="font-mono font-normal text-muted">{prompt.shown.length}</span>
+        <h2 className="play-caps">
+          {title} <span className="play-dim">{prompt.shown.length}</span>
         </h2>
-        <button type="button" className={btn.quiet} onClick={() => setFolded((value) => !value)} aria-expanded={!folded}>
-          {folded ? "Show cards" : "See the table"}
+        <button type="button" className="play-act" onClick={() => setFolded((value) => !value)} aria-expanded={!folded}>
+          {folded ? t("table.showCards") : t("table.seeTable")}
         </button>
       </div>
       {!folded &&
         (prompt.kind === "piles" ? (
           <div className="play-scroll flex min-h-0 flex-col gap-3 sm:flex-row">
             {prompt.piles.map((pile, index) => (
-              <div key={index} className="min-w-0 flex-none rounded-2xl border border-line p-2.5 sm:flex-1">
-                <div className="flex items-center justify-between gap-2 pb-2">
-                  <span className="text-[13px] text-muted">
-                    Pile {index + 1} <span className="font-mono">{pile.length}</span>
-                  </span>
-                  <button type="button" className={btn.primary} onClick={() => choosePile(index)}>
-                    Take pile {index + 1}
+              <div key={index} className="min-w-0 flex-none sm:flex-1" style={index > 0 ? { borderLeft: "1px solid var(--rule)", paddingLeft: 12 } : undefined}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="play-caps play-dim">{t("table.pile", { number: index + 1, count: pile.length })}</span>
+                  <button type="button" className="play-act" data-main="true" onClick={() => choosePile(index)}>
+                    {t("table.takePile", { number: index + 1 })}
                   </button>
                 </div>
                 {/* On a phone each pile is one row that scrolls sideways, so both piles and their buttons stay in view. */}

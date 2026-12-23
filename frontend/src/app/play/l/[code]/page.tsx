@@ -6,14 +6,15 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { CopyButton } from "@/components/CopyButton";
 import { Nav } from "@/components/Nav";
 import { DeckPicker } from "@/components/play/lobby/DeckPicker";
+import { RulesChoice, RulesLine } from "@/components/play/lobby/RulesChoice";
 import { EmptySeat, SeatCard } from "@/components/play/lobby/SeatCard";
 import { TableLookPanel } from "@/components/play/look/TableLookPanel";
 import { ApiError } from "@/lib/api";
 import { loginUrl } from "@/lib/auth";
 import { t } from "@/lib/play/copy";
 import { tableUrl } from "@/lib/play/engines";
-import { isLobbyMock, lobbyClient, lobbyPath, POLL_MS, startBody, winnerNames, type Lobby, type LobbyDeck } from "@/lib/play/lobby";
-import { lobbyErrorText, type LobbyAttempt } from "@/lib/play/lobbyCopy";
+import { isLobbyMock, lobbyClient, lobbyPath, POLL_MS, ruleLevelOf, startBody, winnerNames, type Lobby, type LobbyDeck } from "@/lib/play/lobby";
+import { deckBlockText, lobbyErrorText, type LobbyAttempt } from "@/lib/play/lobbyCopy";
 import { btn, STD_TAG } from "@/lib/ui";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -22,6 +23,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function waitingFor(lobby: Lobby, isHost: boolean): string {
   const notReady = lobby.seats.filter((seat) => !seat.ready).length;
   if (lobby.seats.length < 2) return t("lobby.start.needTwo");
+  if (deckBlockText(lobby.seats) !== null) return t("lobby.start.blocked");
   if (notReady === 1) return `${t("lobby.start.waitingFor", { player: lobby.seats.find((seat) => !seat.ready)?.displayName ?? "" })}.`;
   if (notReady > 0) return `Waiting for ${plural(notReady, "player")} to ready up.`;
   return isHost ? "Everyone is ready. Start when you like." : `Everyone is ready. ${t("lobby.start.hostOnly")}`;
@@ -51,9 +53,13 @@ function LobbyRoom() {
   const triedJoin = useRef(false);
   const leaving = useRef(false);
 
+  // Whether a deck can be played is worked out on every read (a deck fixed in another tab changes it), so it counts too.
+  const shownDecks = useRef("");
   const show = useCallback((next: Lobby) => {
-    if (shownVersion.current === next.version) return;
+    const decks = JSON.stringify(next.seats.map((seat) => [seat.deckPlayable, seat.deckProblems]));
+    if (shownVersion.current === next.version && shownDecks.current === decks) return;
     shownVersion.current = next.version;
+    shownDecks.current = decks;
     setLobby(next);
   }, []);
 
@@ -226,11 +232,14 @@ function LobbyRoom() {
   const wonByMe = mine !== null && (lobby.result?.winners.includes(mine.seat) ?? false);
   const full = lobby.seats.length >= lobby.maxSeats;
   const allReady = lobby.seats.length >= 2 && lobby.seats.every((seat) => seat.ready);
-  const canStart = isHost && open && allReady;
+  // A deck the table cannot play stops the start (the server refuses it too) and its player's ready.
+  const deckBlock = open ? deckBlockText(lobby.seats) : null;
+  const myDeckBlocked = mine?.deckPlayable === false;
+  const canStart = isHost && open && allReady && deckBlock === null;
   // Seats are drawn by their number, so a seat somebody left stays where it was, shown as open.
   const slots = Array.from({ length: Math.max(lobby.maxSeats, ...lobby.seats.map((seat) => seat.seat + 1)) }, (_, index) => lobby.seats.find((seat) => seat.seat === index) ?? null);
   // One solid button at a time: the next thing this player should do.
-  const primary: "start" | "deck" | "ready" | null = canStart ? "start" : mine && !mine.deckId ? "deck" : mine && !mine.ready ? "ready" : null;
+  const primary: "start" | "deck" | "ready" | null = canStart ? "start" : mine && (!mine.deckId || myDeckBlocked) ? "deck" : mine && !mine.ready ? "ready" : null;
 
   return (
     <div className="shell">
@@ -288,9 +297,17 @@ function LobbyRoom() {
                 Go to the table
               </Link>
             ) : (
-              <Link href={hubHref} className={btn.large.secondary}>
-                {t("lobby.closed.back")}
-              </Link>
+              <div className="flex flex-wrap gap-3">
+                {/* social: anyone with the code may watch a game in progress (public information only) */}
+                {!mock && lobby.game?.engine === "xmage" && (
+                  <Link href={`/play/w/${encodeURIComponent(code)}`} className={btn.large.primary}>
+                    Watch the game
+                  </Link>
+                )}
+                <Link href={hubHref} className={btn.large.secondary}>
+                  {t("lobby.closed.back")}
+                </Link>
+              </div>
             )}
           </div>
         )}
@@ -306,13 +323,20 @@ function LobbyRoom() {
           </section>
         )}
 
+        {/* manual mode: the rule level for actions by hand, chosen by the host until the start */}
+        {open ? (
+          <RulesChoice level={ruleLevelOf(lobby)} canChange={isHost} busy={busy} onChange={(level) => void act(() => client.setRules(code, level))} />
+        ) : (
+          lobby.status === "started" && <RulesLine level={ruleLevelOf(lobby)} />
+        )}
+
         <section aria-labelledby="seats-title">
           <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 pb-6">
             <h2 id="seats-title" className="font-display text-[44px] leading-none">
               Seats
             </h2>
             {open && (
-              <p className="text-[15px] text-muted" aria-live="polite">
+              <p id="seats-waiting" className="text-[15px] text-muted" aria-live="polite">
                 {waitingFor(lobby, isHost)}
               </p>
             )}
@@ -368,6 +392,13 @@ function LobbyRoom() {
           </p>
         )}
 
+        {open && mine && deckBlock && (
+          <p id="start-blocked" role="status" className="mt-8 max-w-[70ch] border-l-2 border-danger-line pl-4 text-[15px] leading-relaxed text-ink">
+            {deckBlock}
+            {isHost && ` ${t("lobby.start.blocked")}`}
+          </p>
+        )}
+
         {open && mine && (
           <div className="sticky bottom-4 z-10 mt-10">
             <div className="dock flex flex-wrap items-center gap-x-3 gap-y-3 rounded-card p-3 sm:rounded-full sm:p-2.5 sm:pl-6" style={{ "--dock-fill": "88%", "--dock-blur": "18px" } as React.CSSProperties}>
@@ -386,8 +417,9 @@ function LobbyRoom() {
               </button>
               <button
                 type="button"
-                disabled={busy || !mine.deckId}
+                disabled={busy || !mine.deckId || (myDeckBlocked && !mine.ready)}
                 aria-pressed={mine.ready}
+                aria-describedby={myDeckBlocked ? "start-blocked" : undefined}
                 onClick={() => void act(() => client.setSeat(code, { ready: !mine.ready }), "seat")}
                 className={primary === "ready" ? btn.large.primary : btn.large.secondary}
               >
@@ -397,6 +429,7 @@ function LobbyRoom() {
                 <button
                   type="button"
                   disabled={busy || !canStart}
+                  aria-describedby={canStart ? undefined : deckBlock ? "start-blocked" : "seats-waiting"}
                   onClick={() => void act(() => client.start(code, startBody(code, mock)), "start")}
                   className={primary === "start" ? btn.large.primary : btn.large.secondary}
                 >

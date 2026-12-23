@@ -40,8 +40,15 @@ public final class Main {
             System.out.println("==========================================================================");
         }
         System.out.println("[bridge] card names known to the engine: " + DeckResolver.warmUp());
+        System.out.println("[bridge] manual actions: " + (config.manualEngine() ? "on" : "OFF, every table plays strict")
+                + " (" + config.manualEngineReason() + ")");
         BridgeServer server = new BridgeServer(config, new LobbySource.Http(config.apiUrl(), config.bridgeSecret())).start();
         Runtime.getRuntime().addShutdownHook(new Thread(server::stop));
+        // Behind a tunnel whose address changes: tell the API where browsers reach this bridge (nothing when unset).
+        AddressAnnouncer announcer = config.dev() ? null : AddressAnnouncer.from(config);
+        if (announcer != null) {
+            announcer.start();
+        }
         System.out.println("[bridge] listening on port " + server.port() + " (/ws, /health), engine "
                 + config.xmageHost() + ":" + config.xmagePort() + ", API " + config.apiUrl()
                 + (config.dev() ? ", DEV MODE (unsigned ?dev= connections accepted)" : ""));

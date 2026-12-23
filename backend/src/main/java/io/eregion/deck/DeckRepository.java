@@ -754,7 +754,35 @@ public class DeckRepository {
 	 * printing shows that printing's art, set and price. Otherwise it shows the card's default.
 	 */
 	public List<DeckCardLine> versionLines(UUID versionId, UUID userId) {
-		return jdbc.sql("""
+		return jdbc.sql(linesSql("(SELECT * FROM deck_version_cards WHERE version_id = :version)"))
+				.param("version", versionId)
+				.param("user", userId)
+				.query(DeckRepository::mapLine)
+				.list();
+	}
+
+	/**
+	 * The cards of the user's draft of a deck, in the same form and order as a version's. Cards, printings and art removed
+	 * since the draft was kept are left out or fall back to the card's default.
+	 */
+	public List<DeckCardLine> draftLines(UUID deckId, UUID userId) {
+		return jdbc.sql(linesSql("""
+				(SELECT l."cardId" AS card_id, l.quantity, l.board, l."printingId" AS printing_id, l.tags,
+				        l."customPrintingId" AS custom_printing_id, l.copy, NULL::numeric AS price_usd
+				   FROM deck_drafts d,
+				        jsonb_to_recordset(d.lines) AS l("cardId" uuid, quantity int, board text, "printingId" uuid, tags text[],
+				                                         "customPrintingId" uuid, copy int)
+				  WHERE d.deck_id = :deck AND d.user_id = :user)
+				"""))
+				.param("deck", deckId)
+				.param("user", userId)
+				.query(DeckRepository::mapLine)
+				.list();
+	}
+
+	/** Card lines joined with everything shown about them. source is a trusted subquery with the columns of deck_version_cards. */
+	private static String linesSql(String source) {
+		return """
 				SELECT c.id AS card_id, c.name, c.mana_cost, c.mana_value, c.primary_type, c.type_line, c.colors, c.color_identity,
 				       c.oracle_text, c.commander_legality, c.has_back_face,
 				       """ + io.eregion.analysis.BracketFlags.gameChangerSql("c.name") + """
@@ -779,19 +807,15 @@ public class DeckRepository {
 				       dc.tags,
 				       """ + io.eregion.card.FunctionalTagSql.columns("c.id") + """
 				       
-				  FROM deck_version_cards dc
+				  FROM """ + " " + source + """
+				 dc
 				  JOIN cards c ON c.id = dc.card_id
 				  LEFT JOIN card_printings p ON p.scryfall_id = dc.printing_id
 				  LEFT JOIN custom_printings cp ON cp.id = dc.custom_printing_id
 				  LEFT JOIN collection_entries e ON e.card_id = c.id AND e.user_id = :user
-				 WHERE dc.version_id = :version
 				 ORDER BY CASE dc.board WHEN 'commander' THEN 0 WHEN 'main' THEN 1 WHEN 'maybe' THEN 2 WHEN 'considering' THEN 3 ELSE 4 END,
 				          c.name, dc.copy
-				""")
-				.param("version", versionId)
-				.param("user", userId)
-				.query(DeckRepository::mapLine)
-				.list();
+				""";
 	}
 
 	/** Who owns each of these custom arts and which card it is for. Unknown ids are left out. */

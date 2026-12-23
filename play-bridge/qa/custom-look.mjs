@@ -64,9 +64,12 @@ await fetchAll("before any lobby: tablemate-to-be B", B);
 
 // ---------------------------------------------------------------- lobby and game
 const { code } = await lobbyFor([A, B], [deckA, deckB]);
-const exp = await call("GET", `/api/play/lobbies/${code}/decks`, { token: B.token });
+// /decks answers with the caller's own seat only (2026-12-23): A reads its own export, and B must not get A's.
+const exp = await call("GET", `/api/play/lobbies/${code}/decks`, { token: A.token });
 const expA = exp.json?.find((d) => d.seat === 0);
-say("export", `GET /decks as B: ${exp.status}; seat 0 sleeve=${expA?.sleeve} playmat=${expA?.playmat}`);
+say("export", `GET /decks as A: ${exp.status}; seat 0 sleeve=${expA?.sleeve} playmat=${expA?.playmat}`);
+const expB = await call("GET", `/api/play/lobbies/${code}/decks`, { token: B.token });
+say("export", `GET /decks as B: ${expB.status}; seats in the answer ${JSON.stringify((expB.json || []).map((d) => d.seat))} (${(expB.json || []).some((d) => d.seat === 0) ? "FAIL: B was sent A's deck" : "ok: not A's deck"})`);
 for (const c of (expA?.cards || []).filter((c) => c.image.custom)) say("export", `  custom entry: ${c.name} x${c.quantity} ${c.board} ${c.setCode}/${c.collectorNumber} image=${JSON.stringify(c.image)}`);
 say("export", `  plain Mountain entry: ${JSON.stringify((expA?.cards || []).find((c) => c.name === "Mountain" && !c.image.custom))}`);
 

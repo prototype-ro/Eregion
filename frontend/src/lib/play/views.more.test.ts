@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GameObject, ObjectId, Prompt, Seat, SeatId, TableState } from './protocol.ts';
-import { actionView, cycleView } from './views.ts';
+import { actionView, cycleView, showsOwnHand } from './views.ts';
 import type { TableView } from './views.ts';
 
 let nextId = 0;
@@ -117,7 +117,8 @@ test('pick, order and distribute should follow the seats and boards they name', 
 
   assert.deepEqual(actionView(state, prompt('pick', { objects: [board1], seats: [], shown: [], min: 1, max: 1 }), '0'), { kind: 'seat', index: 1 });
   assert.deepEqual(actionView(state, prompt('pick', { objects: [board1, board2], seats: [], shown: [], min: 1, max: 1 }), '0'), { kind: 'overview' });
-  assert.equal(actionView(state, prompt('pick', { objects: [hand], seats: [], shown: [], min: 1, max: 1 }), '0'), null);
+  // The own hand is drawn only at the own table.
+  assert.deepEqual(actionView(state, prompt('pick', { objects: [hand], seats: [], shown: [], min: 1, max: 1 }), '0'), { kind: 'seat', index: 0 });
   assert.equal(actionView(state, prompt('pick', { objects: ['not-on-board'], seats: [], shown: [], min: 1, max: 1 }), '0'), null);
 
   assert.deepEqual(actionView(state, prompt('order', { objects: [board1], shown: [] }), '0'), { kind: 'seat', index: 1 });
@@ -127,9 +128,10 @@ test('pick, order and distribute should follow the seats and boards they name', 
   assert.deepEqual(actionView(state, prompt('distribute', { total: 5, among: [board1, board2], min: 0 }), '0'), { kind: 'overview' });
 
   // Seat choices are as much a board as object choices.
-  assert.deepEqual(actionView(state, prompt('pick', { objects: [], seats: ['2'], shown: [], min: 1, max: 1 }), '0'), { kind: 'seat', index: 2 });
-  assert.deepEqual(actionView(state, prompt('pick', { objects: [], seats: ['1', '2'], shown: [], min: 1, max: 1 }), '0'), { kind: 'overview' });
-  assert.deepEqual(actionView(state, prompt('pick', { objects: [board1], seats: ['2'], shown: [], min: 1, max: 1 }), '0'), { kind: 'overview' });
+  // Players are chosen from their names in the bands: they do not move the view.
+  assert.equal(actionView(state, prompt('pick', { objects: [], seats: ['2'], shown: [], min: 1, max: 1 }), '0'), null);
+  assert.equal(actionView(state, prompt('pick', { objects: [], seats: ['1', '2'], shown: [], min: 1, max: 1 }), '0'), null);
+  assert.deepEqual(actionView(state, prompt('pick', { objects: [board1], seats: ['2'], shown: [], min: 1, max: 1 }), '0'), { kind: 'seat', index: 1 });
   assert.deepEqual(actionView(state, prompt('distribute', { total: 5, among: ['2'], min: 0 }), '0'), { kind: 'seat', index: 2 });
   assert.deepEqual(actionView(state, prompt('distribute', { total: 5, among: [board1, '2'], min: 0 }), '0'), { kind: 'overview' });
 });
@@ -157,4 +159,24 @@ test('the setting turned off leaves the view alone for idle and non-location pro
   assert.equal(actionView(state, prompt('choice', { options: [{ key: 'a', label: 'A' }], min: 0, max: 1 }), '0'), null);
   assert.equal(actionView(state, prompt('number', { min: 0, max: 5 }), '0'), null);
   assert.equal(actionView(state, prompt('piles', { piles: [[], []], shown: [] }), '0'), null);
+});
+
+test('the player\'s own hand is drawn face up only at their own table', () => {
+  const state = makeState();
+  assert.equal(showsOwnHand({ kind: 'seat', index: 0 }, state, '0'), true);
+  // Another player's table, and all the tables at once: that seat's sleeve backs, never the viewer's cards.
+  assert.equal(showsOwnHand({ kind: 'seat', index: 2 }, state, '0'), false);
+  assert.equal(showsOwnHand({ kind: 'overview' }, state, '0'), false);
+  // A spectator has no hand; before the first snapshot there is nothing to draw.
+  assert.equal(showsOwnHand({ kind: 'seat', index: 0 }, state, null), false);
+  assert.equal(showsOwnHand({ kind: 'seat', index: 0 }, null, '0'), false);
+});
+
+test('a choice among the cards of the own hand is made at the own table', () => {
+  const state = makeState();
+  const discard = prompt('pick', { min: 1, max: 1, objects: ['hand-0'], seats: [], optional: false, shown: [] });
+  assert.deepEqual(actionView(state, discard, '0'), { kind: 'seat', index: 0 });
+  assert.deepEqual(actionView(state, prompt('order', { objects: ['hand-0'], shown: [] }), '0'), { kind: 'seat', index: 0 });
+  // A choice on another table still goes there.
+  assert.deepEqual(actionView(state, prompt('pick', { min: 1, max: 1, objects: ['board-2'], seats: [], optional: false, shown: [] }), '0'), { kind: 'seat', index: 2 });
 });

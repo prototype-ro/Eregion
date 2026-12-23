@@ -1,0 +1,196 @@
+# DRAFT: the whole of Eregion on the owner's Windows PC, reached through two free Cloudflare quick tunnels.
+# Not run yet. Steps and what to fill in: deploy/pc/README.md.
+#
+#   db             Postgres (the existing one: keep its volume name if it already holds data)
+#   minio          the art store (custom card art, sleeves, playmats), S3 API, never published
+#   minio-init     one-shot: creates the bucket
+#   backend        the Eregion API (Spring Boot), never published; the site proxies /api to it
+#   site           the Next.js production server (standalone output)
+#   engine         the XMage server (the existing image)
+#   bridge         the play bridge (the existing image)
+#   tunnel-site    cloudflared quick tunnel -> site:3000     metrics on 127.0.0.1:20241
+#   tunnel-bridge  cloudflared quick tunnel -> bridge:8787   metrics on 127.0.0.1:20242
+#
+# Each quick tunnel gets a new random https://<name>.trycloudflare.com on every start. Nothing is rebuilt or
+# restarted for that: the backend reads the site tunnel's address from its metrics every 15 s (links in emails,
+# accepted origins); the bridge reads the site tunnel's (allowed page origin) and its own, which it announces to the
+# API; the API hands the bridge's address to players with each ticket; the site takes its own from the request.
+#
+# Secrets are files in C:\eregion-server\secrets\ (one value per file, no trailing newline). Nothing secret is in
+# this file or in environment variables. The backend reads them through Spring's configtree (file name = variable
+# name), the bridge through <NAME>_FILE, Postgres and MinIO through their own *_FILE settings.
+
+name: eregion
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: eregion
+      POSTGRES_USER: eregion
+      POSTGRES_PASSWORD_FILE: /run/secrets/EREGION_DB_PASSWORD
+    secrets: [EREGION_DB_PASSWORD]
+    volumes:
+      - eregion-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eregion -d eregion"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/MINIO_ROOT_USER
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/MINIO_ROOT_PASSWORD
+    secrets: [MINIO_ROOT_USER, MINIO_ROOT_PASSWORD]
+    volumes:
+      - eregion-art:/data
+    # The console, for the owner only, on this PC only.
+    ports:
+      - "127.0.0.1:9001:9001"
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on: [minio]
+    restart: "no"
+    secrets: [MINIO_ROOT_USER, MINIO_ROOT_PASSWORD]
+    entrypoint: >
+      sh -c 'until mc alias set local http://minio:9000 "$$(cat /run/secrets/MINIO_ROOT_USER)" "$$(cat /run/secrets/MINIO_ROOT_PASSWORD)"; do sleep 2; done
+      && mc mb --ignore-existing local/eregion-art'
+
+  backend:
+    build: ${EREGION_SRC:-C:/eregion-server/src}/backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      # Every file in /run/secrets becomes a setting of the same name (EREGION_JWT_SECRET and so on).
+      SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
+      EREGION_ENV: production
+      EREGION_DB_URL: jdbc:postgresql://db:5432/eregion
+      EREGION_DB_USER: eregion
+      # Until the site tunnel has an address, and for anyone opening the site on this PC.
+      EREGION_PUBLIC_URL: http://localhost:3000
+      EREGION_CORS_ORIGINS: http://localhost:3000
+      # The site tunnel's address wins over EREGION_PUBLIC_URL and is accepted as an origin.
+      EREGION_SITE_TUNNEL_METRICS: http://tunnel-site:20241
+      # Fixed domains later, comma-separated: EREGION_SITE_HOSTS for the site, EREGION_PLAY_BRIDGE_HOSTS for the bridge.
+      EREGION_SITE_HOSTS: ""
+      EREGION_PLAY_BRIDGE_HOSTS: ""
+      EREGION_COOKIE_SECURE: "true"
+      EREGION_TRUST_PROXY: "true"
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+      EREGION_ART_STORE: s3
+      EREGION_ART_S3_ENDPOINT: http://minio:9000
+      EREGION_ART_S3_REGION: us-east-1
+      EREGION_ART_S3_BUCKET: eregion-art
+      EREGION_ART_S3_PATH_STYLE: "true"
+      EREGION_MAIL_FROM: ${EREGION_MAIL_FROM:-}
+      SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-}
+      SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-2525}
+      SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
+      EREGION_MODERATION_EMAIL: ${EREGION_MODERATION_EMAIL:-}
+      EREGION_ADMIN_EMAILS: ${EREGION_ADMIN_EMAILS:-}
+      EREGION_ASSISTANT_ENABLED: "false"
+    secrets:
+      - EREGION_DB_PASSWORD
+      - EREGION_JWT_SECRET
+      - EREGION_PLAY_TICKET_SECRET
+      - EREGION_PLAY_BRIDGE_SECRET
+      - SPRING_MAIL_PASSWORD
+      # The art store's keys are MinIO's own, under the names the backend reads.
+      - source: MINIO_ROOT_USER
+        target: EREGION_ART_S3_ACCESS_KEY
+      - source: MINIO_ROOT_PASSWORD
+        target: EREGION_ART_S3_SECRET_KEY
+    mem_limit: 1g
+
+  site:
+    build:
+      context: ${EREGION_SRC:-C:/eregion-server/src}/frontend
+      args:
+        # Not an address: hosts' Start uses the real engine. Addresses all come at run time.
+        NEXT_PUBLIC_PLAY_ENGINE: xmage
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BACKEND_URL: http://backend:8080
+      # Left unset on purpose: the sitemap and robots file use the address each request came in on.
+      # SITE_URL: https://a-fixed-domain.example
+    # For the owner on this PC only; everyone else comes through tunnel-site.
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 512m
+
+  engine:
+    # FILL IN: the XMage server service exactly as in the existing C:\eregion-server\play\docker-compose.yml
+    # (image, volumes, command with --add-opens java.base/java.io=ALL-UNNAMED). Keep it off the host's ports.
+    image: ${XMAGE_IMAGE:?set XMAGE_IMAGE to the existing XMage server image}
+    restart: unless-stopped
+    mem_limit: 2g
+
+  bridge:
+    # FILL IN: image/build and volumes as in the existing C:\eregion-server\play\docker-compose.yml.
+    image: ${BRIDGE_IMAGE:?set BRIDGE_IMAGE to the existing play bridge image}
+    restart: unless-stopped
+    depends_on: [engine, backend]
+    environment:
+      XMAGE_HOST: engine
+      XMAGE_PORT: "17171"
+      BRIDGE_PORT: "8787"
+      EREGION_API_URL: http://backend:8080
+      EREGION_PLAY_TICKET_SECRET_FILE: /run/secrets/EREGION_PLAY_TICKET_SECRET
+      EREGION_PLAY_BRIDGE_SECRET_FILE: /run/secrets/EREGION_PLAY_BRIDGE_SECRET
+      # Its own address, announced to the API on start, within 15 s of a change and every 5 minutes.
+      EREGION_PLAY_TUNNEL_METRICS: http://tunnel-bridge:20241
+      # Pages from the site's current tunnel address may open game connections; plus these fixed ones.
+      EREGION_SITE_TUNNEL_METRICS: http://tunnel-site:20241
+      BRIDGE_ALLOWED_ORIGIN: http://localhost:3000
+    secrets: [EREGION_PLAY_TICKET_SECRET, EREGION_PLAY_BRIDGE_SECRET]
+
+  tunnel-site:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on: [site]
+    # The image's entrypoint is "cloudflared --no-autoupdate"; this is the rest of the command line.
+    command: tunnel --metrics 0.0.0.0:20241 --url http://site:3000
+    # /quicktunnel tells the owner the current address: Invoke-RestMethod http://127.0.0.1:20241/quicktunnel
+    ports:
+      - "127.0.0.1:20241:20241"
+
+  tunnel-bridge:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on: [bridge]
+    command: tunnel --metrics 0.0.0.0:20241 --url http://bridge:8787
+    ports:
+      - "127.0.0.1:20242:20241"
+
+secrets:
+  EREGION_DB_PASSWORD:
+    file: C:/eregion-server/secrets/EREGION_DB_PASSWORD
+  EREGION_JWT_SECRET:
+    file: C:/eregion-server/secrets/EREGION_JWT_SECRET
+  EREGION_PLAY_TICKET_SECRET:
+    file: C:/eregion-server/secrets/EREGION_PLAY_TICKET_SECRET
+  EREGION_PLAY_BRIDGE_SECRET:
+    file: C:/eregion-server/secrets/EREGION_PLAY_BRIDGE_SECRET
+  SPRING_MAIL_PASSWORD:
+    file: C:/eregion-server/secrets/SPRING_MAIL_PASSWORD
+  MINIO_ROOT_USER:
+    file: C:/eregion-server/secrets/MINIO_ROOT_USER
+  MINIO_ROOT_PASSWORD:
+    file: C:/eregion-server/secrets/MINIO_ROOT_PASSWORD
+
+volumes:
+  eregion-pgdata:
+  eregion-art:

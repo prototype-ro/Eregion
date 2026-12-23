@@ -7,16 +7,17 @@ import { Presence } from "@/components/motion/Presence";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { ExportDialog } from "@/components/ExportDialog";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, PATIENT_TIMEOUT_MS } from "@/lib/api";
 import { entryName, entryOf, nextEntry, proxyKey } from "@/lib/entries";
 import { allTags, flatGroup, GROUP_MODES, groupLines, lineKey, SORT_MODES, type GroupMode, type SortDirection, type SortMode } from "@/lib/groups";
 import { checkLegality } from "@/lib/legality";
 import { customArtUrl } from "@/lib/links";
 import { computeStats } from "@/lib/stats";
 import { loginUrl } from "@/lib/auth";
-import { clearDraft, loadDraft, saveDraft } from "@/lib/draft";
+import { clearDraft, loadDraft, newestDraft, saveDraft, type RecoveredDraft } from "@/lib/draft";
 import { inheritArt } from "@/lib/importArt";
 import { canApplyInPlace } from "@/lib/versions";
+import { AUTOSAVE_DELAY_MS, autosaveDecision, type LastTry } from "@/lib/autosave";
 import { btn, tag } from "@/lib/ui";
 import type { Board, Card, DeckCardLine, DeckDetail, Branch, CustomPrinting, Printing, Timeline, VersionDetail, Visibility } from "@/lib/types";
 import { CardList } from "./CardList";
@@ -81,6 +82,7 @@ const SIZE_MAX = 360;
 const SIZE_DEFAULT = 190;
 const TIMELINE_KEY = "eregion-timeline-open";
 const COLLECTION_KEY = "eregion-collection-check";
+const AUTOSAVE_KEY = "eregion-deck-autosave";
 
 function lineFromCard(card: Card, board: Board, quantity = 1): DeckCardLine {
   return {
@@ -153,6 +155,21 @@ function remember(key: string, value: string) {
   }
 }
 
+function autosaveChoice(): boolean {
+  try {
+    return localStorage.getItem(AUTOSAVE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+/** The draft as the server answers it. */
+interface ServerDraft {
+  baseVersion: number | null;
+  lines: DeckCardLine[];
+  updatedAt: string;
+}
+
 interface Props {
   deck: {
     id: string;
@@ -191,11 +208,20 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
   const [lines, setLines] = useState<DeckCardLine[]>(baseLines);
   const versionNumber = version?.versionNumber ?? 0;
   // Edits kept from an earlier visit that ended before they were saved. Offered once, then restored or dropped.
-  const recoveredFor = (number: number, base: DeckCardLine[]) => {
+  const keptHere = (number: number, base: DeckCardLine[]): RecoveredDraft | null => {
     const kept = loadDraft(deck.id, number, signature(base));
-    return kept && signature(kept.lines) !== signature(base) ? kept : null;
+    return kept && signature(kept.lines) !== signature(base) ? { lines: kept.lines, savedAt: kept.savedAt, baseVersion: number || null } : null;
   };
-  const [recovered, setRecovered] = useState(() => recoveredFor(versionNumber, baseLines));
+  const [localDraft, setLocalDraft] = useState(() => keptHere(versionNumber, baseLines));
+  const [autosave, setAutosave] = useState(autosaveChoice);
+  // The draft found on the server when the deck opened, until it is answered or replaced.
+  const [serverDraft, setServerDraft] = useState<RecoveredDraft | null>(null);
+  const [draftCheck, setDraftCheck] = useState<"pending" | "done" | "failed">("pending");
+  // Whether the server holds a draft now, so it can be removed once there is nothing left to keep.
+  const [draftStored, setDraftStored] = useState(false);
+  const [sendingDraft, setSendingDraft] = useState(false);
+  const [lastTry, setLastTry] = useState<LastTry | null>(null);
+  const recovered = newestDraft(localDraft, autosave && serverDraft && signature(serverDraft.lines) !== signature(baseLines) ? serverDraft : null);
   const [sessionEnded, setSessionEnded] = useState(false);
   const [animateView, setAnimateView] = useState(false);
   const [group, setGroup] = useState<GroupMode>("type");
@@ -288,14 +314,21 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
   // A save refused because someone saved this deck first (another tab or device) can be moved onto the newest version.
   const [stale, setStale] = useState(false);
   const carryDraft = useRef<DeckCardLine[] | null>(null);
+  // A server draft that started from another version is restored by opening that version with it.
+  const restoring = useRef<RecoveredDraft | null>(null);
 
   const [shownVersion, setShownVersion] = useState(versionNumber);
   if (shownVersion !== versionNumber) {
     setShownVersion(versionNumber);
-    // Moving to the newest version after a clash keeps the draft; any other move starts from the version opened.
-    setLines(carryDraft.current ?? baseLines);
+    const restored = restoring.current?.baseVersion === versionNumber ? restoring.current : null;
+    restoring.current = null;
+    // Moving to the newest version after a clash, or restoring a draft, keeps the edits; any other move starts from the version opened.
+    setLines(restored?.lines ?? carryDraft.current ?? baseLines);
     carryDraft.current = null;
-    setRecovered(recoveredFor(versionNumber, baseLines));
+    // This device may hold later edits to that version than the draft just restored; anything else it has is the same edits.
+    const kept = keptHere(versionNumber, baseLines);
+    setLocalDraft(restored && kept && (kept.savedAt <= restored.savedAt || signature(kept.lines) === signature(restored.lines)) ? null : kept);
+    if (restored) setServerDraft(null);
     setNote("");
     setBranching(false);
     setBranchName("");
@@ -387,7 +420,9 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
   const removed = useMemo(() => baseWithOwned.filter((line) => !currentKeys.has(lineKey(line))), [baseWithOwned, currentKeys]);
   const tagSuggestions = useMemo(() => allTags(lines), [lines]);
 
-  const dirty = signature(lines) !== signature(baseLines);
+  const contents = signature(lines);
+  const dirty = contents !== signature(baseLines);
+  const draftKey = `${versionNumber}/${contents}`;
 
   // Press P with the pointer over a card to change its printing. The pointer position is tracked so the
   // card under it is found when the key goes down, whichever view is showing.
@@ -566,6 +601,12 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
       remember(COLLECTION_KEY, on ? "off" : "on");
       return !on;
     });
+  }
+
+  function toggleAutosave() {
+    const next = !autosave;
+    setAutosave(next);
+    remember(AUTOSAVE_KEY, next ? "on" : "off");
   }
 
   /** Opens another version, asking first when that would throw away unsaved edits. */
@@ -831,6 +872,101 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
     }
   }
 
+  // Requests about the server draft go one at a time, so a removal never overtakes the draft it is meant to remove.
+  const draftPath = `/api/decks/${deck.id}/draft`;
+  const draftCalls = useRef<Promise<unknown>>(Promise.resolve());
+  function inTurn<T>(call: () => Promise<T>): Promise<T> {
+    const result = draftCalls.current.then(call);
+    draftCalls.current = result.catch(() => {});
+    return result;
+  }
+
+  async function readServerDraft(): Promise<RecoveredDraft | null> {
+    const found = await inTurn(() => api<ServerDraft | undefined>(draftPath, { timeoutMs: PATIENT_TIMEOUT_MS }));
+    return found ? { lines: found.lines, savedAt: Date.parse(found.updatedAt), baseVersion: found.baseVersion } : null;
+  }
+
+  function serverDraftRead(found: RecoveredDraft | null) {
+    setServerDraft(found);
+    setDraftStored(found !== null);
+    setDraftCheck("done");
+  }
+
+  // Asked once a visit, and not at all while autosave is off.
+  useEffect(() => {
+    if (!autosave || draftCheck !== "pending") return;
+    let live = true;
+    readServerDraft()
+      .then((found) => live && serverDraftRead(found))
+      .catch(() => live && setDraftCheck("failed"));
+    return () => {
+      live = false;
+    };
+  }, [autosave, draftCheck]);
+
+  /** Keeps the edits on the server. The versions stay as they are. */
+  async function sendDraft() {
+    const key = draftKey;
+    const body = { baseVersion: version?.versionNumber ?? null, lines: cardsPayload() };
+    setSendingDraft(true);
+    try {
+      if (draftCheck === "failed") {
+        // Never replace a draft nobody has seen: when there is one, it is offered first.
+        const found = await readServerDraft();
+        serverDraftRead(found);
+        if (found && signature(found.lines) !== signature(baseLines)) return;
+      }
+      await inTurn(() => api(draftPath, { method: "PUT", body, timeoutMs: PATIENT_TIMEOUT_MS }));
+      setServerDraft(null);
+      setDraftStored(true);
+      setLastTry({ key, outcome: "sent" });
+    } catch {
+      setLastTry({ key, outcome: "failed" });
+    } finally {
+      setSendingDraft(false);
+    }
+  }
+
+  /** Removes the server draft. If that fails it is offered once more on the next visit, unless a later one replaces it. */
+  async function dropServerDraft() {
+    if (!autosave) return;
+    setServerDraft(null);
+    setDraftStored(false);
+    try {
+      await inTurn(() => api(draftPath, { method: "DELETE", timeoutMs: PATIENT_TIMEOUT_MS }));
+      // One that was still on its way when this was asked for has gone too.
+      setDraftStored(false);
+    } catch {
+      // Offered again next time.
+    }
+  }
+
+  /** After a save by hand the edits are in a version. A draft from an earlier visit still waiting for an answer stays. */
+  function savedByHand() {
+    setLastTry({ key: draftKey, outcome: "saved" });
+    if (!recovered) void dropServerDraft();
+  }
+
+  function restoreRecovered(draft: RecoveredDraft) {
+    const elsewhere = draft.baseVersion !== null && draft.baseVersion !== version?.versionNumber;
+    if (elsewhere && timeline.branches.some((branch) => branch.versions.some((v) => v.versionNumber === draft.baseVersion))) {
+      // It stays on offer until its version is open, so nothing is lost if that fails.
+      restoring.current = draft;
+      onSelectVersion(draft.baseVersion as number);
+      return;
+    }
+    setLines(draft.lines);
+    setLocalDraft(null);
+    setServerDraft(null);
+  }
+
+  function discardRecovered(draft: RecoveredDraft) {
+    clearDraft(deck.id, versionNumber);
+    if (draft.baseVersion !== null) clearDraft(deck.id, draft.baseVersion);
+    setLocalDraft(null);
+    if (draftStored) void dropServerDraft();
+  }
+
   /** Saves the draft over the open version. It keeps its number and place, and no new version appears. */
   async function applyChanges() {
     if (!version) return;
@@ -842,6 +978,7 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
         method: "PUT",
         body: { cards: cardsPayload(), note: note.trim() || undefined },
       });
+      savedByHand();
       setNote("");
       setToast(`Changes applied to v${version.versionNumber}`);
       onReload();
@@ -866,6 +1003,7 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
         },
       });
       clearDraft(deck.id, versionNumber);
+      savedByHand();
       onSaved(saved.versionNumber);
     } catch (err) {
       failed(err, "Could not save the version.");
@@ -981,6 +1119,35 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
   const canApply = version !== null && dirty && !saving && applyCheck.ok && lines.length > 0;
   const saveNewLabel = saving ? "Saving" : needsBranch ? "Save as new variant" : version === null ? "Save first version" : onTopOfOlder ? "Save as newest version" : "Save new version";
   const applyHint = !version ? undefined : !dirty ? "Nothing changed yet" : applyCheck.ok ? `Save these changes over version ${version.versionNumber}, without adding a version` : (applyCheck.reason ?? undefined);
+
+  const autosaveStep = autosaveDecision({
+    enabled: autosave,
+    dirty,
+    saving: saving || sendingDraft,
+    checking: draftCheck === "pending",
+    recovered: recovered !== null,
+    key: draftKey,
+    last: lastTry,
+  });
+  // Each edit restarts the wait, so the draft goes once the person pauses.
+  useEffect(() => {
+    if (autosaveStep.action !== "send") return;
+    const timer = setTimeout(() => void sendDraft(), AUTOSAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [autosaveStep.action, lines, baseLines]);
+  // Discarded, undone or already in a version: with no edits left, the server has nothing to keep.
+  const draftIsStale = autosave && draftStored && !dirty && !recovered && !saving && !sendingDraft;
+  useEffect(() => {
+    if (draftIsStale) void dropServerDraft();
+  }, [draftIsStale]);
+  const autosaveNote = sendingDraft
+    ? "Saving draft"
+    : autosaveStep.action === "blocked"
+      ? `Draft not saved. ${autosaveStep.reason}`
+      : dirty && lastTry?.key === draftKey && lastTry.outcome === "sent"
+        ? "Draft saved"
+        : "";
+
   const onApply = () => (versionIsPublic ? setConfirmApply(true) : void applyChanges());
   /** Opens the comparison of the open version with another, older first. */
   const compareWith = (n: number) => router.push(`/decks/${deck.id}/diff?from=${Math.min(n, version?.versionNumber ?? n)}&to=${Math.max(n, version?.versionNumber ?? n)}`);
@@ -1023,6 +1190,27 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
             ) : (
               <span className="glass inline-flex items-center rounded-full px-3.5 py-1.5 text-[13px] text-ink">{version ? `Version ${version.versionNumber}` : "No cards yet"}</span>
             )}
+            {autosave && (
+              <span role="status" className="text-[13px] text-muted empty:hidden">
+                {autosaveNote}
+              </span>
+            )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autosave}
+              onClick={toggleAutosave}
+              title="Keeps your unsaved changes as a draft in your account a few seconds after each edit. Versions change only when you save"
+              className="flex min-h-9 items-center gap-3 text-[13px] [@media(pointer:coarse)]:min-h-11"
+            >
+              <span
+                aria-hidden="true"
+                className={`relative h-6 w-11 rounded-full border transition-colors ${autosave ? "border-accent-text bg-accent" : "border-line bg-surface"}`}
+              >
+                <span className={`absolute top-0.5 h-4.5 w-4.5 rounded-full bg-ink transition-all ${autosave ? "left-5.5" : "left-0.5"}`} />
+              </span>
+              Autosave
+            </button>
             {!hasCommander && lines.length > 0 && <span className={tag}>No commander chosen</span>}
             <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-line sm:block" />
             <button
@@ -1151,25 +1339,19 @@ export function DeckBuilder({ deck, version, timeline, owned, onSaved, onSelectV
       {recovered && (
         <div role="status" className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-accent-text px-5 py-3.5 text-sm">
           <p>
-            You have unsaved changes from {new Date(recovered.savedAt).toLocaleString()}, {Math.abs(recovered.lines.length - baseLines.length) === 0 ? "same number of cards" : `${recovered.lines.length} cards against ${baseLines.length} saved`}.
+            You have unsaved changes{recovered.baseVersion !== null && recovered.baseVersion !== versionNumber ? ` to version ${recovered.baseVersion}` : ""} from {new Date(recovered.savedAt).toLocaleString()}, {Math.abs(recovered.lines.length - baseLines.length) === 0 ? "same number of cards" : `${recovered.lines.length} cards against ${baseLines.length} saved`}.
           </p>
           <div className="flex gap-2.5">
             <button
               type="button"
-              onClick={() => {
-                setLines(recovered.lines);
-                setRecovered(null);
-              }}
+              onClick={() => restoreRecovered(recovered)}
               className="press min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full bg-accent px-5 text-sm font-bold text-on-accent"
             >
               Restore them
             </button>
             <button
               type="button"
-              onClick={() => {
-                clearDraft(deck.id, versionNumber);
-                setRecovered(null);
-              }}
+              onClick={() => discardRecovered(recovered)}
               className="pill min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full border border-ink px-5 text-sm font-medium"
             >
               Discard

@@ -39,7 +39,7 @@ class LobbyRaceTest extends PostgresTest {
 				return active;
 			}
 		};
-		return new LobbyService(slow, new LookRepository(jdbc), PlayTickets.off());
+		return new LobbyService(slow, new LookRepository(jdbc), PlayTickets.off(), new io.eregion.deck.DeckRepository(jdbc, new org.springframework.jdbc.core.JdbcTemplate(dataSource)));
 	}
 
 	static void pause() {

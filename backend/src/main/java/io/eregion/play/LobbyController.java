@@ -21,6 +21,7 @@ import io.eregion.play.PlayDtos.CreateLobbyRequest;
 import io.eregion.play.PlayDtos.DeckExport;
 import io.eregion.play.PlayDtos.KickRequest;
 import io.eregion.play.PlayDtos.Lobby;
+import io.eregion.play.PlayDtos.RulesRequest;
 import io.eregion.play.PlayDtos.SeatRequest;
 import io.eregion.play.PlayDtos.StartRequest;
 import io.eregion.play.PlayDtos.Ticket;
@@ -38,10 +39,12 @@ public class LobbyController {
 
 	private final LobbyService service;
 	private final RateLimits limits;
+	private final BridgeAddresses bridge;
 
-	public LobbyController(LobbyService service, RateLimits limits) {
+	public LobbyController(LobbyService service, RateLimits limits, BridgeAddresses bridge) {
 		this.service = service;
 		this.limits = limits;
+		this.bridge = bridge;
 	}
 
 	/** The caller becomes the host and takes seat 0. */
@@ -86,6 +89,14 @@ public class LobbyController {
 		return counted(user, () -> service.seat(code, user, request));
 	}
 
+	/** The host sets how far players may act by hand: strict, relaxed or free. Open lobbies only. */
+	@PutMapping("/{code}/rules")
+	public Lobby rules(@AuthenticationPrincipal Jwt jwt, @PathVariable String code, @Valid @RequestBody RulesRequest request) {
+		UUID user = CurrentUser.id(jwt);
+		limits.play(user);
+		return counted(user, () -> service.rules(code, user, request.ruleLevel()));
+	}
+
 	@PostMapping("/{code}/kick")
 	public Lobby kick(@AuthenticationPrincipal Jwt jwt, @PathVariable String code, @Valid @RequestBody KickRequest request) {
 		UUID user = CurrentUser.id(jwt);
@@ -100,15 +111,19 @@ public class LobbyController {
 		return counted(user, () -> service.start(code, user, request));
 	}
 
-	/** A pass to the play bridge, good for a minute, for a player seated at a game in progress. 503 when tickets are not set up. */
+	/**
+	 * A pass to the play bridge, good for a minute, for a player seated at a game in progress, with the bridge's address
+	 * as it last announced it (see BridgeAddresses). 503 when tickets are not set up.
+	 */
 	@PostMapping("/{code}/ticket")
 	public Ticket ticket(@AuthenticationPrincipal Jwt jwt, @PathVariable String code) {
 		UUID user = CurrentUser.id(jwt);
 		limits.play(user);
-		return counted(user, () -> service.ticket(code, user));
+		Ticket ticket = counted(user, () -> service.ticket(code, user));
+		return ticket.with(bridge.current());
 	}
 
-	/** Every seat's deck for the engine: only once the game has started, and only for its players. */
+	/** The caller's own deck as the game plays it: only once the game has started, only for its players, never another seat's. */
 	@GetMapping("/{code}/decks")
 	public List<DeckExport> decks(@AuthenticationPrincipal Jwt jwt, @PathVariable String code) {
 		UUID user = CurrentUser.id(jwt);

@@ -42,6 +42,23 @@ public final class Table {
     private final Map<UUID, SeatMeta> byPlayer = new HashMap<>();
     public final Knowledge knowledge = new Knowledge();
     public final ImageRegistry images = new ImageRegistry();
+    /** Pictures for tokens, emblems and dungeons; the shared one unless a test hands in its own. */
+    public TokenArt tokenArt = TokenArt.shared();
+    /** "day", "night" or null before day or night has come up in the game. Read from the game log. */
+    public String dayNight;
+    /** The seat that takes the first turn (CR 103.1), from the game log; null until it is chosen. */
+    public String startingSeat;
+    /** Per battle name ({@link Texts#nameKey}), the seat chosen to protect it, from the game log (XMage's views lack it). */
+    public final java.util.Map<String, String> battleProtectors = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Per seat, during pregame: {state: "deciding"|"bottom"|"kept", mulligans}. Kept by the room. */
+    public final java.util.Map<String, com.google.gson.JsonObject> pregame = new java.util.concurrent.ConcurrentHashMap<>();
+    /** The same for the seat itself: its own decision as soon as it is made. */
+    public final java.util.Map<String, com.google.gson.JsonObject> pregameOwn = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** How a seat's tokens are drawn. The place where a player's own choice (deck art for tokens) will be read. */
+    public TokenArt.Style tokenStyle(String seatId) {
+        return TokenArt.Style.OFFICIAL;
+    }
 
     public void add(SeatMeta seat) {
         byId.put(seat.id, seat);

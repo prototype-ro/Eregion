@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ManaCost, ManaText } from "@/components/Mana";
+import { faceUp, hasOtherFace } from "@/lib/play/cardMenu";
 import { keywordHelp, t } from "@/lib/play/copy";
 import { isCardShaped, isScryfall } from "./textures";
 import type { GameObject } from "@/lib/play/protocol";
-import { btn } from "@/lib/ui";
 
 const describe = (object: GameObject) => object.name || (object.faceDown ? t("badge.faceDown") : "Unknown card");
 
@@ -16,7 +16,7 @@ const describe = (object: GameObject) => object.name || (object.faceDown ? t("ba
 export function CardPicture({ url, alt, lazy = false }: { url: string; alt: string; lazy?: boolean }) {
   const [whole, setWhole] = useState(false);
   return (
-    <span className={`block w-full overflow-hidden bg-surface-2 ${whole ? "rounded-lg" : "aspect-[5/7] rounded-[4.6%]"}`}>
+    <span className={`block w-full overflow-hidden bg-surface-2 ${whole ? "" : "aspect-[5/7] rounded-[4.6%]"}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={url}
@@ -44,8 +44,18 @@ function keywordsIn(text: string): { name: string; text: string }[] {
   return [...found.values()].slice(0, 4);
 }
 
-/** A card large enough to read: its picture, and under it (never on it) its words and what is on it right now. */
-export function CardDetails({ object, controller, width }: { object: GameObject; controller: string | null; width: number }) {
+/**
+ * A card large enough to read: its picture, and under it (never on it) its words and what is on it right now.
+ * `flipped` shows the face that is not up (a two-faced card's other picture, the other face's words); `textOnly` leaves
+ * the picture out, for reading the rules.
+ */
+export function CardDetails({ object, controller, width, flipped = false, textOnly = false }: { object: GameObject; controller: string | null; width: number; flipped?: boolean; textOnly?: boolean }) {
+  const twoFaced = hasOtherFace(object);
+  const up = faceUp(object);
+  const shownFace = flipped && twoFaced ? (up === "front" ? "back" : "front") : up;
+  const picture = textOnly ? null : flipped && object.image?.back ? object.image.back : (object.image?.normal ?? null);
+  // The words of the face being shown: the other face's when flipped and the engine sent them.
+  const words = flipped && object.otherFace ? { ...object, ...object.otherFace } : object;
   const counters = Object.entries(object.counters).filter(([, count]) => count > 0);
   const facts = [
     object.kind === "token" ? t("badge.token") : null,
@@ -60,31 +70,32 @@ export function CardDetails({ object, controller, width }: { object: GameObject;
   ].filter((fact): fact is string => fact !== null);
   return (
     <div style={{ width }}>
-      {object.image && <CardPicture url={object.image.normal} alt={describe(object)} />}
-      <div className={object.image ? "pt-3" : ""}>
+      {picture && <CardPicture key={picture} url={picture} alt={describe(words)} />}
+      <div className={picture ? "pt-3" : ""}>
+        {twoFaced && <p className="play-caps pb-1 opacity-60">{t(shownFace === "back" ? "card.face.back" : "card.face.front")}</p>}
         <div className="flex items-baseline justify-between gap-3">
-          <h3 className="text-[16px] leading-tight font-semibold">{describe(object)}</h3>
-          <ManaCost cost={object.manaCost} className="flex-none text-[13px]" />
+          <h3 className="text-[16px] leading-tight font-semibold">{describe(words)}</h3>
+          <ManaCost cost={words.manaCost} className="flex-none text-[13px]" />
         </div>
-        {object.typeLine && <p className="pt-0.5 text-[12px] text-muted">{object.typeLine}</p>}
-        {object.rulesText && (
-          <p className="pt-2 text-[13px] leading-snug whitespace-pre-line">
-            <ManaText text={object.rulesText} />
+        {words.typeLine && <p className="pt-0.5 text-[12px] text-muted">{words.typeLine}</p>}
+        {words.rulesText && (
+          <p className={`pt-2 leading-snug whitespace-pre-line ${textOnly ? "text-[15px]" : "text-[13px]"}`}>
+            <ManaText text={words.rulesText} />
           </p>
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 font-mono text-[12px] text-muted">
-          {object.power !== null && object.toughness !== null && (
+          {words.power !== null && words.toughness !== null && (
             <span className="text-[15px] text-accent-text">
-              {object.power}/{object.toughness}
+              {words.power}/{words.toughness}
             </span>
           )}
-          {object.loyalty !== null && <span className="text-[15px] text-accent-text">Loyalty {object.loyalty}</span>}
+          {words.loyalty !== null && <span className="text-[15px] text-accent-text">Loyalty {words.loyalty}</span>}
           {facts.map((fact) => (
             <span key={fact}>{fact}</span>
           ))}
           {controller && <span>{controller}</span>}
         </div>
-        {keywordsIn(object.rulesText).map((keyword) => (
+        {keywordsIn(words.rulesText).map((keyword) => (
           <p key={keyword.name} className="pt-1.5 text-[12px] leading-snug text-muted">
             <span className="text-ink">{keyword.name}.</span> {keyword.text}
           </p>
@@ -95,29 +106,58 @@ export function CardDetails({ object, controller, width }: { object: GameObject;
 }
 
 /** The panel a mouse pointer brings up, on the side of the screen away from the card. */
-export function HoverPreview({ object, controller, side, top, offset = 14 }: { object: GameObject; controller: string | null; side: "left" | "right"; top: number; offset?: number }) {
+export function HoverPreview({ object, controller, side, top, offset = 14, flipped = false }: { object: GameObject; controller: string | null; side: "left" | "right"; top: number; offset?: number; /** F was pressed: the other face is shown. */ flipped?: boolean }) {
   return (
-    <aside className="play-panel play-rise pointer-events-none absolute z-30 p-3" style={{ [side]: offset, top }} aria-live="off">
-      <CardDetails object={object} controller={controller} width={268} />
+    <aside className="play-panel play-rise pointer-events-none absolute z-30 p-4" style={{ [side]: offset, top }} aria-live="off">
+      <CardDetails object={object} controller={controller} width={268} flipped={flipped} />
+      {hasOtherFace(object) && (
+        <p className="play-keys !justify-start pt-2">
+          <span>
+            <kbd>F</kbd> {t("table.key.flip")}
+          </span>
+        </p>
+      )}
     </aside>
   );
 }
 
 /** The sheet a long press opens. It stays until dismissed, with the action for the card when there is one. */
-export function InspectSheet({ object, controller, action, onAct, onClose }: { object: GameObject; controller: string | null; action: string | null; onAct: () => void; onClose: () => void }) {
+export function InspectSheet({ object, controller, action, onAct, other, onClose, startBack = false, textOnly = false }: { object: GameObject; controller: string | null; action: string | null; onAct: () => void; /** A second, quieter way to do the action. */ other?: { label: string; onAct: () => void } | null; onClose: () => void; /** Open on the face that is not up. */ startBack?: boolean; /** Open on the words alone. */ textOnly?: boolean }) {
   // Lifting the finger that opened the sheet lands on its backdrop: that first touch must not close it again.
   const [opened] = useState(() => Date.now());
+  const [flipped, setFlipped] = useState(startBack);
+  const twoFaced = hasOtherFace(object);
+  const upNow = faceUp(object);
+  // F turns the card over here too.
+  useEffect(() => {
+    if (!twoFaced) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.key === "f" || event.key === "F") && !event.metaKey && !event.ctrlKey && !event.altKey) setFlipped((on) => !on);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [twoFaced]);
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={describe(object)}>
-      <button type="button" className="absolute inset-0 cursor-default bg-black/70" onClick={() => Date.now() - opened > 500 && onClose()} aria-label="Close" />
-      <div className="play-panel play-rise play-scroll relative max-h-full p-4">
-        <CardDetails object={object} controller={controller} width={Math.min(300, typeof window === "undefined" ? 300 : window.innerWidth - 64)} />
-        <div className="flex justify-end gap-2 pt-4">
-          <button type="button" className={btn.secondary} onClick={onClose}>
-            Close
+      <button type="button" className="absolute inset-0 cursor-default bg-black/60" onClick={() => Date.now() - opened > 500 && onClose()} aria-label={t("table.close")} />
+      <div className="play-panel play-rise play-scroll relative max-h-full px-5 pt-5 pb-2">
+        <CardDetails object={object} controller={controller} flipped={flipped} textOnly={textOnly} width={Math.min(300, typeof window === "undefined" ? 300 : window.innerWidth - 64)} />
+        <div className="flex flex-wrap justify-end gap-x-7 pt-2">
+          {twoFaced && (
+            <button type="button" className="play-act" aria-pressed={flipped} aria-keyshortcuts="F" onClick={() => setFlipped((on) => !on)}>
+              {t((upNow === "back") !== flipped ? "card.menu.frontFace" : "card.menu.backFace")}
+            </button>
+          )}
+          <button type="button" className="play-act" onClick={onClose}>
+            {t("table.close")}
           </button>
+          {action && other && (
+            <button type="button" className="play-act" onClick={other.onAct}>
+              {other.label}
+            </button>
+          )}
           {action && (
-            <button type="button" className={btn.primary} onClick={onAct}>
+            <button type="button" className="play-act" data-main="true" onClick={onAct}>
               {action}
             </button>
           )}
@@ -128,24 +168,36 @@ export function InspectSheet({ object, controller, action, onAct, onClose }: { o
 }
 
 /** Every card of a graveyard or an exile pile, to read through. */
-export function ZoneSheet({ title, objects, onInspect, onClose }: { title: string; objects: GameObject[]; onInspect: (object: GameObject) => void; onClose: () => void }) {
+export function ZoneSheet({ title, objects, onInspect, onMenu, onClose }: { title: string; objects: GameObject[]; onInspect: (object: GameObject) => void; /** A right click, a long press or Shift+F10 on a card: its menu, at that point. */ onMenu?: (object: GameObject, x: number, y: number) => void; onClose: () => void }) {
   return (
     <div className="absolute inset-0 z-40 flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={title}>
-      <button type="button" className="absolute inset-0 cursor-default bg-black/70" onClick={onClose} aria-label="Close" />
-      <div className="play-panel play-rise relative flex max-h-[80%] w-full max-w-[760px] flex-col p-4">
-        <div className="flex items-center justify-between gap-4 pb-3">
-          <h2 className="font-display text-[28px] leading-none">{title}</h2>
-          <button type="button" className={btn.secondary} onClick={onClose}>
-            Close
+      <button type="button" className="absolute inset-0 cursor-default bg-black/60" onClick={onClose} aria-label={t("table.close")} />
+      <div className="play-panel play-rise relative flex max-h-[80%] w-full max-w-[760px] flex-col px-5 pb-5">
+        <div className="flex items-center justify-between gap-4 pt-1 pb-2">
+          <h2 className="play-caps">{title}</h2>
+          <button type="button" className="play-act" onClick={onClose}>
+            {t("table.close")}
           </button>
         </div>
         {objects.length === 0 ? (
-          <p className="py-6 text-muted">Empty.</p>
+          <p className="py-6 text-muted">{t("table.empty")}</p>
         ) : (
           <ul className="play-scroll grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-3">
             {[...objects].reverse().map((object) => (
               <li key={object.id}>
-                <button type="button" className="block w-full rounded-lg text-left outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent-text" onClick={() => onInspect(object)}>
+                <button
+                  type="button"
+                  className="block w-full text-left"
+                  onClick={() => onInspect(object)}
+                  onContextMenu={(event) => {
+                    if (!onMenu) return;
+                    event.preventDefault();
+                    // From the keyboard there is no pointer: the menu opens at the card.
+                    const box = event.currentTarget.getBoundingClientRect();
+                    const fromKeys = event.clientX === 0 && event.clientY === 0;
+                    onMenu(object, fromKeys ? box.left + box.width / 2 : event.clientX, fromKeys ? box.top + box.height / 2 : event.clientY);
+                  }}
+                >
                   {object.image ? (
                     <CardPicture url={object.image.normal} alt="" lazy />
                   ) : (

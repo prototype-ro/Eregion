@@ -567,11 +567,11 @@ public class DeckService {
 
 	// ---- internals ----
 
-	private DeckRow owned(UUID deckId, UUID userId) {
+	DeckRow owned(UUID deckId, UUID userId) {
 		return decks.findOwned(deckId, userId).orElseThrow(() -> ApiException.notFound("Deck"));
 	}
 
-	private VersionRow requireVersion(UUID deckId, int number) {
+	VersionRow requireVersion(UUID deckId, int number) {
 		return decks.findVersion(deckId, number).orElseThrow(() -> ApiException.notFound("Version " + number));
 	}
 
@@ -605,7 +605,7 @@ public class DeckService {
 	 * Checks a draft and returns it in storage form: pinned printings that are just the card's
 	 * default become null, and tags are trimmed and de-duplicated.
 	 */
-	private List<DeckCardInput> prepare(UUID userId, List<DeckCardInput> cards) {
+	List<DeckCardInput> prepare(UUID userId, List<DeckCardInput> cards) {
 		Set<String> seen = new HashSet<>();
 		Set<UUID> cardIds = new HashSet<>();
 		Set<UUID> printingIds = new HashSet<>();

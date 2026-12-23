@@ -4,7 +4,6 @@ import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -24,13 +23,14 @@ public class DigestService {
 	private final FollowRepository follows;
 	private final Mailer mail;
 	private final AdvisoryLock lock;
-	private final String publicUrl;
+	/** Where links in emails point: follows the site's tunnel address when it has one. */
+	private final io.eregion.config.PublicSite site;
 
-	public DigestService(FollowRepository follows, Mailer mail, AdvisoryLock lock, @Value("${eregion.public-url:http://localhost:3000}") String publicUrl) {
+	public DigestService(FollowRepository follows, Mailer mail, AdvisoryLock lock, io.eregion.config.PublicSite site) {
 		this.follows = follows;
 		this.mail = mail;
 		this.lock = lock;
-		this.publicUrl = publicUrl;
+		this.site = site;
 	}
 
 	/** Mondays at 14:00 UTC by default (late morning in the Americas, evening in Europe). */
@@ -72,10 +72,10 @@ public class DigestService {
 			if (change.from() != null) {
 				text.append(" (was ").append(change.from()).append(")");
 			}
-			text.append("\n").append(publicUrl).append("/explore/").append(change.deckId()).append("\n\n");
+			text.append("\n").append(site.url()).append("/explore/").append(change.deckId()).append("\n\n");
 		}
 		text.append("You get this because you follow these decks. Stop all of these emails: ")
-				.append(publicUrl).append("/unsubscribe?token=").append(recipient.token()).append("\n");
+				.append(site.url()).append("/unsubscribe?token=").append(recipient.token()).append("\n");
 		return text.toString();
 	}
 }

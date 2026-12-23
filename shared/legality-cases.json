@@ -988,6 +988,34 @@
    ],
    "filler": 96,
    "fillerIdentity": "W"
+  },
+  {
+   "name": "a meld result is not a deck card",
+   "lines": [
+    {
+     "name": "Boss",
+     "board": "commander",
+     "quantity": 1,
+     "colorIdentity": "W",
+     "typeLine": "Legendary Creature — Human",
+     "oracleText": "",
+     "commanderLegality": "legal"
+    },
+    {
+     "name": "Brisela, Voice of Nightmares",
+     "board": "main",
+     "quantity": 1,
+     "colorIdentity": "W",
+     "typeLine": "Legendary Creature — Eldrazi Angel",
+     "oracleText": "Flying, first strike, vigilance, lifelink",
+     "commanderLegality": "legal"
+    }
+   ],
+   "issues": [
+    "Made in the game by melding, not a deck card: Brisela, Voice of Nightmares. The game will not start with it."
+   ],
+   "filler": 98,
+   "fillerIdentity": "W"
   }
  ]
 }

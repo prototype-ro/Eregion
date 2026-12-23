@@ -80,17 +80,76 @@ ignored by git.
 | `EREGION_PLAY_TICKET_SECRET` | none | Secret the backend signs tickets with. Required unless `--dev`. |
 | `EREGION_PLAY_BRIDGE_SECRET` | none | Sent as `X-Eregion-Bridge-Secret` to the backend. |
 | `BRIDGE_ALLOWED_ORIGIN` | empty | Comma-separated page origins allowed to connect; empty allows any. |
-| `BRIDGE_IDLE_MINUTES` | `30` | A table with no player message for this long is closed. |
-| `BRIDGE_STOP_AT_OPPONENT_END_STEP` | `false` | Also ask each player at the end step of other players' turns. |
+| `BRIDGE_IDLE_MINUTES` | `30` | A table with no browser attached and a silent engine for this long is closed. |
+| `BRIDGE_MAX_ROOMS` | `8` | Games running at once; a ticket for one more is refused with `bridge_full` (0 = no cap). |
+| `BRIDGE_MAX_ROOMS_PER_USER` | `3` | Running games one user may sit in; past it `too_many_rooms` (0 = no cap). |
+| `BRIDGE_MAX_PENDING_PER_IP` | `8` | Sockets without a good ticket one address may hold; also 30 refusals a minute (0 = off). |
+| `BRIDGE_NUDGE_AWAY_SECONDS` | `90` | A nudged seat whose prompt is this old is answered for as if away. |
+| `BRIDGE_FACE_ALIAS` | `on` | `off`: face-down cards keep the engine's ids (see "Face-down ids" in the protocol). |
+| `BRIDGE_STOP_AT_OPPONENT_END_STEP` | `false` | No longer used: the engine now asks every seat in every step that has priority, on every turn; the browser decides what to pass by itself. |
 | `BRIDGE_BIND` | `0.0.0.0` (`127.0.0.1` with `--dev`) | Address to listen on. Dev mode refuses to start on anything but loopback. |
 | `BRIDGE_ABSENT_PASS_SECONDS` | `30` | A seat with no browser attached passes priority by itself after this long. |
 | `BRIDGE_ABSENT_CONCEDE_SECONDS` | `300` | A seat with no browser attached concedes after this long. |
 | `BRIDGE_RESULT_RETRY_MINUTES` | `10` | How long the result of a game is posted again to the backend when the post fails. |
 | `BRIDGE_DEV` | `false` | Same as starting with `--dev`. |
 | `BRIDGE_DEV_DECKS` | `dev-decks` | Folder with dev-mode lobby and deck files. |
+| `BRIDGE_MANUAL_ENGINE` | `auto` | Whether the XMage server runs the manual-action extension (`play-engine-ext/`). `on` / `off` say so outright. Left out, it is on only when the engine is on this machine (`XMAGE_HOST` is `localhost`) and the server folder that `XMAGE_LIB` belongs to has the extension installed (its jar in `plugins/`, its class in `config/config.xml`). Off, every table plays strict whatever its lobby says. Never set `on` for a server without the extension: it drops manual actions without a word. The bridge prints which it is as it starts (`[bridge] manual actions: ...`). |
+| `EREGION_PLAY_TUNNEL_METRICS` | empty | cloudflared's metrics server, e.g. `http://cloudflared:20241`. Read every 15 s (`/quicktunnel`); the tunnel's address is announced to the API. |
+| `EREGION_PLAY_PUBLIC_URL` | empty | A fixed public address to announce instead, e.g. `https://abc.trycloudflare.com`. Wins over the metrics. |
+| `EREGION_SITE_TUNNEL_METRICS` | empty | The site's own cloudflared metrics, e.g. `http://tunnel-site:20241`. Its current `https://<name>.trycloudflare.com` is allowed as a page origin next to `BRIDGE_ALLOWED_ORIGIN` (read every 15 s). |
+| `<SECRET>_FILE` | empty | `EREGION_PLAY_TICKET_SECRET_FILE`, `EREGION_PLAY_BRIDGE_SECRET_FILE`: read the secret from that file (Docker secrets). The plain variable wins. |
+
+The whole site on the PC with both tunnels is drafted in `deploy/pc/` (compose file and steps).
+
+With either of the last two set (and not in dev mode) the bridge announces its public address
+with `PUT /api/play/bridge/address` on start, again within 15 s when the tunnel's address
+changes, and every 5 minutes as a heartbeat; a failed announcement is retried after 5 s,
+doubling up to 5 minutes. The API hands the address to players with their tickets and counts
+it offline after 15 minutes without a heartbeat. With neither set nothing is announced and
+the site uses `NEXT_PUBLIC_PLAY_BRIDGE_URL` (local development is unchanged).
 
 The browser has to reach the bridge: over `wss://` when the site is on https, so put the
 bridge behind a TLS proxy or tunnel and keep the secrets out of anything public.
+
+## Behind a Cloudflare quick tunnel (Windows PC)
+
+A quick tunnel needs no Cloudflare account: `cloudflared tunnel --url http://<bridge>:8787`
+prints a random `https://<name>.trycloudflare.com` address, new on every start. cloudflared's
+metrics server answers `GET /quicktunnel` with `{"hostname":"<name>.trycloudflare.com"}`, and
+the bridge reads that, so neither the site nor the bridge has to be rebuilt or restarted.
+
+Recommended, cloudflared in Docker next to the bridge (C:\eregion-server\play):
+
+1. Copy `tunnel/docker-compose.tunnel.yml` into `C:\eregion-server\play`. If the bridge's
+   service in `docker-compose.yml` is not called `bridge`, rename it in the copied file (both
+   the service key and `--url http://bridge:8787`).
+2. The bridge's environment still needs `EREGION_API_URL` (the public API, e.g. the Render
+   address), both secrets, and `BRIDGE_ALLOWED_ORIGIN` = the site's origin.
+3. `docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d`
+4. `docker compose -f docker-compose.yml -f docker-compose.tunnel.yml logs -f bridge` should
+   show `[bridge] public address announced: https://<name>.trycloudflare.com` within a minute.
+   `docker compose ... logs cloudflared` shows the same address in a box.
+
+Both services restart with Docker (`unless-stopped`); each start of cloudflared gets a new
+address and the bridge announces it within 15 seconds.
+
+Alternative, cloudflared installed on Windows (`winget install --id Cloudflare.cloudflared`):
+
+- `powershell -ExecutionPolicy Bypass -File tunnel\start-tunnel.ps1` runs cloudflared to
+  `http://localhost:8787` with metrics on `0.0.0.0:20241` and starts it again when it stops.
+  Give the bridge container `EREGION_PLAY_TUNNEL_METRICS=http://host.docker.internal:20241`
+  once. (Docker Desktop reaches the Windows host as `host.docker.internal`; the metrics bind to
+  all interfaces because a container cannot reach the host's 127.0.0.1. Windows may ask to allow
+  cloudflared through the firewall: private networks are enough.)
+- `start-tunnel.ps1 -RestartBridge` is the fallback when the bridge cannot reach the metrics:
+  it reads the address from cloudflared's output, writes `EREGION_PLAY_PUBLIC_URL=...` to
+  `C:\eregion-server\play\tunnel.env` and runs `docker compose up -d --force-recreate bridge`.
+  The bridge service must then have `env_file: [tunnel.env]`. A game in progress is lost each
+  time, so prefer the metrics.
+
+The API takes only `https` addresses on `*.trycloudflare.com` or on a host listed in its
+`EREGION_PLAY_BRIDGE_HOSTS`; for a fixed domain later, list it there and set
+`EREGION_PLAY_PUBLIC_URL` on the bridge.
 
 ## Dev mode
 
@@ -110,6 +169,10 @@ sleeve and a playmat per seat. Never run dev mode where strangers can reach the 
 
     ./mvnw test      # unit tests: texts, tickets, images per copy, deck resolving, sequencing
     ./check.sh       # end to end; needs the XMage server running
+
+`qa/playtest-fixes.mjs` plays one scripted two-seat game against a dev-mode bridge (priority in
+every step and the long passes, a commander cast twice, paying from the mana pool); how to run it
+is at the top of the file.
 
 `check.sh` starts the bridge in dev mode on port 8799 (`CHECK_PORT`) and plays a 3-seat, a
 2-seat and a 6-seat game with scripted WebSocket clients: lands, casting, mana payment,

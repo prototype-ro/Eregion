@@ -49,6 +49,11 @@ services:
       # site; everything but /api/health gets 404 without it.
       - key: EREGION_PROXY_SECRET
         sync: false
+      # Play: the join ticket and the bridge share these two with play-bridge (openssl rand -base64 48 each).
+      - key: EREGION_PLAY_TICKET_SECRET
+        sync: false
+      - key: EREGION_PLAY_BRIDGE_SECRET
+        sync: false
       # The site's address, for links in emails and the check on where a request came from.
       - key: EREGION_PUBLIC_URL
         value: https://eregiondecks.vercel.app

@@ -1,179 +1,503 @@
 /*
- * The game table is always the dark Eregion: black ground and the one accent, whatever theme the rest of the site is
- * in. The tokens are the dark values from globals.css, set again on the table's own root so nothing inside it follows
- * a light theme.
+ * The game table's interface, "Smoke": no panels, no boxes, no borders, no rounded shapes, no blur. The painting
+ * darkens into a band at the top and at the bottom through the world's own deepest shadow, and everything is plain
+ * type on that shadow. Each world lends its colours through three properties the table sets on its root:
+ *   --w-accent  the world's light     --w-hot  its fire     --w-deep  its deepest shadow, as "r, g, b"
+ * The site's own tokens are set again here from those, so anything inside the table that still reads them (a card
+ * sheet, a mana symbol's surroundings) follows the chosen world and never a light theme.
  */
 .play-table {
-  --bg: #0a0a0a;
-  --surface: #141414;
-  --surface-2: #1c1c1c;
-  --text: #f2f2f0;
-  --muted: #a3a3a0;
-  --line: rgba(242, 242, 240, 0.14);
-  --accent: #0b4e66;
-  --accent-text: #5db1cf;
-  --on-accent: #f2f2f0;
-  --danger: #e5787a;
-  --danger-line: rgba(229, 120, 122, 0.45);
-  --key-hi: rgba(255, 255, 255, 0.07);
-  --key-shadow: rgba(0, 0, 0, 0.5);
-  --glass-hi: rgba(255, 255, 255, 0.38);
-  --glass-shadow: rgba(0, 0, 0, 0.22);
+  --w-accent: #86e0d4;
+  --w-hot: #ff6a4a;
+  --w-deep: 5, 10, 13;
+  --ink: #efe9dd;
+  --rule: color-mix(in srgb, var(--ink) 16%, transparent);
+  /* Small spaced capitals, and the numerals for a life total. They follow the height of the screen, within limits. */
+  --caps: clamp(10.5px, 1.2vh, 12.5px);
+  --life: clamp(34px, 4.6vh, 50px);
+  --life-other: clamp(19px, 2.4vh, 26px);
+  --hit: 36px;
+
+  --bg: rgb(var(--w-deep));
+  --surface: rgb(var(--w-deep));
+  --surface-2: color-mix(in srgb, var(--ink) 7%, rgb(var(--w-deep)));
+  --text: var(--ink);
+  --muted: color-mix(in srgb, var(--ink) 62%, rgb(var(--w-deep)));
+  --line: var(--rule);
+  --accent: var(--w-accent);
+  --accent-text: var(--w-accent);
+  --on-accent: rgb(var(--w-deep));
+  --danger: var(--w-hot);
+  --danger-line: color-mix(in srgb, var(--w-hot) 45%, transparent);
   color-scheme: dark;
   position: fixed;
   inset: 0;
   z-index: 60;
   overflow: hidden;
-  color: var(--text);
-  background: radial-gradient(ellipse 90% 70% at 50% 40%, #0d1418, var(--bg) 75%);
+  color: var(--ink);
+  background: rgb(var(--w-deep));
   overscroll-behavior: none;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
+@media (pointer: coarse) {
+  .play-table {
+    --hit: 44px;
+  }
+}
 
-/* The player rail: one row for each player. The row of the table being looked at is outlined; the row of the player
-   whose turn it is carries the accent, the same light that runs round their mat. */
-.play-rail-row {
-  position: relative;
+.play-caps {
+  font-size: var(--caps);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.play-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 200;
+  line-height: 1;
+}
+.play-dim {
+  opacity: 0.55;
+}
+
+/* ---- The two bands ---- */
+
+.play-band-top {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 22;
+  padding: 8px 28px 0;
+  background: linear-gradient(to bottom, rgba(var(--w-deep), 0.96) 0%, rgba(var(--w-deep), 0.82) 45%, rgba(var(--w-deep), 0) 100%);
+}
+.play-band-top[data-narrow="true"] {
+  padding: 0 10px;
+}
+.play-band-top > * {
+  pointer-events: auto;
+}
+/* Room under the line of type for the band to fade out in. */
+.play-band-top::after {
+  display: block;
+  height: 4.6vh;
+  content: "";
+  pointer-events: none;
+}
+.play-band-top[data-narrow="true"]::after {
+  height: 14px;
+}
+.play-band-line {
   display: flex;
-  min-height: 58px;
+  min-width: 0;
+  height: var(--hit);
   align-items: center;
-  padding: 8px 12px 8px 9px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--surface) 86%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.2s,
-    background 0.2s,
-    box-shadow 0.3s;
+  gap: clamp(18px, 2.6vw, 44px);
+  overflow: hidden;
+  white-space: nowrap;
 }
-.play-rail-row[data-tight="true"] {
-  min-height: 46px;
-  padding-block: 5px;
-}
-.play-rail-row:hover {
-  border-color: color-mix(in srgb, var(--text) 34%, transparent);
-}
-.play-rail-row[data-active="true"],
-.play-rail-chip[data-active="true"] {
-  border-color: color-mix(in srgb, var(--accent-text) 80%, transparent);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 62%, var(--surface)), color-mix(in srgb, var(--surface) 90%, transparent) 78%);
-  box-shadow: 0 0 26px -8px color-mix(in srgb, var(--accent-text) 70%, transparent);
-}
-.play-rail-row[data-viewed="true"],
-.play-rail-chip[data-viewed="true"] {
-  border-color: var(--text);
-  box-shadow: 0 0 0 1px var(--text);
-}
-.play-rail-row[data-lost="true"],
-.play-rail-chip[data-lost="true"] {
-  opacity: 0.45;
-}
-.play-rail-row:focus-visible,
-.play-rail-chip:focus-visible,
-.play-rail-pick:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: 2px;
+.play-band-top[data-narrow="true"] .play-band-line {
+  height: 44px;
+  gap: 14px;
 }
 
-.play-rail-strip {
-  height: 52px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+/* A strip of steps. The table no longer shows one (the bridge passes the steps); a design lab still draws it. */
+.play-steps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: clamp(9px, 1.15vw, 18px);
+}
+.play-steps > li {
+  opacity: 0.55;
+}
+.play-steps > li[data-when="past"] {
+  opacity: 0.3;
+}
+.play-steps > li[data-when="now"] {
+  color: var(--w-accent);
+  opacity: 1;
+}
+
+/* The other players, at the right of the top band: name, life, cards in hand. */
+.play-others {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: clamp(16px, 2.2vw, 38px);
+  margin-left: auto;
+}
+.play-others[data-scroll="true"] {
+  overflow-x: auto;
   scrollbar-width: none;
 }
-.play-rail-chip {
+.play-seat {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.play-seat-view {
   position: relative;
   display: inline-flex;
-  min-width: 44px;
-  height: 44px;
+  height: var(--hit);
+  min-width: var(--hit);
+  align-items: baseline;
+  gap: 9px;
+  padding-top: calc((var(--hit) - var(--life-other)) / 2 - 1px);
+  color: var(--ink);
+  opacity: 0.75;
+  cursor: pointer;
+}
+.play-seat-view:hover,
+.play-seat[data-active="true"] .play-seat-view,
+.play-seat[data-struck="true"] .play-seat-view,
+.play-seat[data-viewed="true"] .play-seat-view {
+  opacity: 1;
+}
+.play-seat[data-lost="true"] .play-seat-view {
+  opacity: 0.35;
+}
+.play-seat-life {
+  position: relative;
+  font-size: var(--life-other);
+  font-weight: 400;
+}
+.play-stat > :is(.play-seat-life, .play-own-life) {
+  font-size: 1em;
+}
+/* A life total or a hand count that says what it is (LifeHand.tsx). Three ways: the word before the number, a small
+   sign before it, or the word under it. No box, no chip: type on the band. */
+.play-stat {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 7px;
+  white-space: nowrap;
+}
+.play-stat-label {
+  font-size: calc(var(--caps) * 0.86);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+.play-stat-icon {
+  width: 0.62em;
+  height: 0.62em;
+  flex: none;
+  align-self: center;
+  opacity: 0.55;
+}
+.play-stat[data-stat="life"] {
+  font-size: var(--life-other);
+}
+.play-stat[data-stat="life"][data-own] {
+  font-size: var(--life);
+}
+.play-own[data-narrow="true"] .play-stat[data-stat="life"] {
+  font-size: 30px;
+}
+.play-stat[data-stat="life"] > .play-stat-label {
+  font-size: calc(var(--caps) * 0.86);
+}
+.play-stat[data-stat="life"] > .play-stat-icon {
+  width: 0.46em;
+  height: 0.46em;
+  color: var(--w-hot);
+  opacity: 0.8;
+}
+/* Another player's hand: smaller than their life, but a number to be read, not a dim aside. */
+.play-stat[data-stat="hand"] {
+  font-size: calc(var(--life-other) * 0.72);
+}
+.play-stat[data-stat="hand"] > .play-stat-label {
+  font-size: calc(var(--caps) * 0.86);
+}
+.play-stat[data-stat="hand"] > .play-stat-num {
+  opacity: 0.85;
+}
+.play-stat[data-stat="hand"][data-over] {
+  color: var(--w-hot);
+}
+/* In the player's own line of facts the hand is one fact among the others, in their type. */
+.play-own-facts .play-stat[data-stat="hand"] {
+  font-size: inherit;
+  gap: 0.5em;
+}
+.play-stat[data-stat="life"][data-own] {
+  gap: 10px;
+}
+.play-own-facts .play-stat[data-stat="hand"] > :is(.play-stat-label, .play-stat-num) {
+  font: inherit;
+  letter-spacing: inherit;
+  opacity: 1;
+}
+.play-own-facts .play-stat[data-stat="hand"] > .play-stat-icon {
+  width: 1.25em;
+  height: 1.25em;
+  opacity: 1;
+}
+/* Stacked: the number, and its word under it. */
+.play-stat[data-variant="stacked"] {
+  flex-direction: column;
+  align-items: center;
+  align-self: center;
+  gap: 1px;
+  line-height: 1;
+}
+.play-stat[data-variant="stacked"] > .play-stat-label {
+  font-size: calc(var(--caps) * 0.74);
+  letter-spacing: 0.14em;
+  opacity: 0.6;
+}
+.play-stat[data-variant="stacked"]:not([data-own]) {
+  font-size: calc(var(--life-other) * 0.84);
+}
+.play-stat[data-variant="stacked"]:not([data-own]) > .play-seat-life {
+  font-size: 1em;
+}
+.play-stat[data-variant="stacked"][data-stat="hand"][data-own] {
+  font-size: calc(var(--life) * 0.6);
+  align-self: flex-end;
+}
+.play-stat[data-variant="stacked"][data-own] > .play-stat-label {
+  font-size: calc(var(--caps) * 0.8);
+}
+.play-own[data-variant="stacked"] {
+  align-items: flex-end;
+}
+/* Attacked or targeted: the player's name takes the world's heat. The number keeps its own colour, so a red total
+   always means life just went down, never "might". */
+.play-seat[data-struck="true"] .play-seat-name,
+.play-own[data-struck="true"] .play-own-name {
+  color: var(--w-hot);
+}
+/* Life that just moved: the total itself shows it, in heat for a loss and the world's light for a gain, then fades
+   back to plain. */
+:is(.play-seat-life, .play-own-life)[data-change] {
+  /* --play-pace: the player's speed (lib/play/pace.ts), 1 at Fast; the table's timer for the mark is stretched alike. */
+  animation: play-life-moved calc(2.8s * var(--play-pace, 1)) ease-out both;
+}
+:is(.play-seat-life, .play-own-life)[data-change="down"] {
+  --moved: var(--w-hot);
+}
+:is(.play-seat-life, .play-own-life)[data-change="up"] {
+  --moved: var(--w-accent);
+}
+@keyframes play-life-moved {
+  0%,
+  60% {
+    color: var(--moved);
+  }
+  100% {
+    color: var(--ink);
+  }
+}
+/* The table being looked at: a one-pixel line under its player's name. */
+.play-seat[data-viewed="true"] .play-seat-view::after {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--hit) / 2 - var(--life-other) / 2 - 5px);
+  left: 0;
+  height: 1px;
+  background: var(--ink);
+  content: "";
+}
+/* Whoever holds priority: a small square of the world's light before the name. Whose turn it is: the name in it. */
+.play-seat-mark {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  align-self: center;
+  background: var(--w-accent);
+  transform: rotate(45deg);
+}
+.play-seat[data-active="true"] .play-seat-name {
+  color: var(--w-accent);
+}
+/* Something happened on a table that is not being looked at: a plain square after the name. */
+.play-news {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  flex: none;
+  align-self: center;
+  background: var(--ink);
+}
+
+/* ---- Plain text that can be pressed ---- */
+
+.play-act {
+  position: relative;
+  display: inline-flex;
+  min-width: var(--hit);
+  min-height: var(--hit);
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 86%, transparent);
-  color: var(--text);
-}
-.play-rail-pick {
-  height: 36px;
-  flex: none;
-  align-self: center;
-  padding: 0 14px;
-  border: 1px dashed var(--accent-text);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--accent-text);
-  font-size: 13px;
-  font-weight: 600;
+  gap: 0.6em;
+  color: var(--ink);
+  font-size: var(--caps);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
   white-space: nowrap;
+  opacity: 0.6;
+  cursor: pointer;
+  transition:
+    opacity 0.15s,
+    color 0.15s;
 }
-.play-rail-pick[aria-pressed="true"] {
-  border: 1px solid var(--text);
-  background: var(--text);
-  color: var(--bg);
+.play-act:hover:not(:disabled),
+.play-act[aria-expanded="true"] {
+  opacity: 1;
 }
-@media (pointer: coarse) {
-  .play-rail-pick {
-    height: 44px;
-  }
+.play-act:disabled {
+  opacity: 0.28;
+  cursor: default;
 }
-
-/* Which table is on screen and whose turn it is. */
-.play-where {
+/* The main answer: the world's light, with a one-pixel line under it. */
+.play-act[data-main="true"] {
+  color: var(--w-accent);
+  font-size: calc(var(--caps) * 1.17);
+  opacity: 1;
+  background: linear-gradient(var(--w-accent), var(--w-accent)) no-repeat 0 calc(50% + 1.05em) / 100% 1px;
+}
+/* Where an answer carries its key beside it, the line is under the answer's own words only. */
+.play-act > .play-act-label {
   display: inline-flex;
-  height: 36px;
   align-items: center;
-  gap: 10px;
-  padding: 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  font-size: 13px;
-  white-space: nowrap;
+  align-self: stretch;
+  gap: 0.6em;
+}
+.play-act[data-main="true"]:has(> .play-act-label) {
+  background: none;
+}
+.play-act[data-main="true"] > .play-act-label {
+  background: linear-gradient(var(--w-accent), var(--w-accent)) no-repeat 0 calc(50% + 1.05em) / 100% 1px;
+}
+.play-act[data-main="true"]:disabled {
+  opacity: 0.35;
+}
+.play-act[data-tone="hot"] {
+  color: var(--w-hot);
+}
+/* A choice that is on: the world's light, with a small diamond before it. */
+.play-act[aria-pressed="true"],
+.play-act[aria-checked="true"] {
+  color: var(--w-accent);
+  opacity: 1;
+}
+.play-act[aria-pressed="true"]::before {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  background: var(--w-accent);
+  content: "";
+  transform: rotate(45deg);
+}
+.play-act[aria-checked="true"] {
+  background: linear-gradient(var(--w-accent), var(--w-accent)) no-repeat 50% calc(50% + 1em) / calc(100% - 1.2em) 1px;
 }
 
-/* Something happened on a table that is not being looked at. */
-.play-news {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 999px;
-  background: var(--text);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 22%, transparent);
+/* The key that gives an answer, small beside it. Only where there is a keyboard to press it on. */
+.play-key {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.86em;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--ink);
+  opacity: 0.5;
 }
-
-/* The mark beside the name of whoever holds priority. */
-.play-priority {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 999px;
-  background: var(--accent-text);
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-text) 70%, transparent);
-  animation: play-pulse 1.6s ease-out infinite;
-}
-@keyframes play-pulse {
-  to {
-    box-shadow: 0 0 0 7px transparent;
+@media (hover: none), (pointer: coarse) {
+  .play-key {
+    display: none;
   }
 }
+.play-ask[data-keys="off"] :is(.play-key, .play-opt-key) {
+  display: none;
+}
 
-/* A life change, shown beside the total for a moment. */
+/* Keyboard focus: a square outline of the world's light, on everything in the table. */
+.play-table :is(button, a, [role="menuitem"], [role="menuitemcheckbox"], input):focus-visible {
+  border-radius: 0;
+  outline: 2px solid var(--w-accent);
+  outline-offset: 2px;
+}
+
+/* In the top band the outline is drawn inside the control, where the line of type does not cut it off. */
+.play-table .play-band-line :is(button, a):focus-visible {
+  outline-offset: -2px;
+}
+
+/* ---- The player's own corner ---- */
+
+.play-own {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: baseline;
+  gap: clamp(10px, 1.6vh, 16px);
+  pointer-events: none;
+}
+.play-own > * {
+  pointer-events: auto;
+}
+.play-own-life {
+  position: relative;
+  font-size: var(--life);
+  font-weight: 300;
+}
+.play-own[data-narrow="true"] .play-own-life {
+  font-size: 30px;
+}
+.play-own-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.7em;
+  font-size: calc(var(--caps) * 0.94);
+  opacity: 0.6;
+}
+.play-own-facts > span {
+  white-space: nowrap;
+}
+/* The player's own name, plain: the corner is plainly theirs. */
+.play-own-facts .play-own-name {
+  color: var(--ink);
+  opacity: 1;
+  font-weight: 500;
+}
+.play-own-facts .play-own-pool {
+  color: var(--ink);
+  opacity: 1;
+}
+
+/* A life change, written by the total for a moment: raised at the right of another player's number (the band's line
+   goes on below it, at the baseline), beside the player's own (nothing in the corner is covered). */
 .play-delta {
-  animation: play-delta 1.7s ease-out both;
+  position: absolute;
+  bottom: 58%;
+  left: 100%;
+  margin-left: 2px;
+  font-size: 0.6em;
+  font-weight: 500;
+  white-space: nowrap;
+  animation: play-delta calc(2.8s * var(--play-pace, 1)) ease-out both;
+}
+.play-delta[data-change="down"] {
+  color: var(--w-hot);
+}
+.play-delta[data-change="up"] {
+  color: var(--w-accent);
+}
+.play-own-life .play-delta {
+  position: static;
+  display: inline-block;
+  margin: 0 0 0 0.18em;
+  font-size: 0.5em;
 }
 @keyframes play-delta {
   0% {
@@ -192,24 +516,578 @@
   }
 }
 
+/* On a phone the player's corner and the question sit above the hand. When a question grows tall it rises over the
+   painting, and the shadow rises with it. */
+.play-lower {
+  padding-top: 34px;
+  background: linear-gradient(to top, rgba(var(--w-deep), 0.97) 0%, rgba(var(--w-deep), 0.94) calc(100% - 40px), rgba(var(--w-deep), 0) 100%);
+  pointer-events: none;
+}
+.play-lower > * {
+  pointer-events: auto;
+}
+
+/* ---- The question being asked ---- */
+
+.play-ask {
+  display: flex;
+  max-height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0 28px 8px 20px;
+}
+.play-ask[data-narrow="true"] {
+  padding: 0 10px;
+}
+/* What a question needs beyond its answers (a list of options, an order, amounts) opens upward: the shadow rises
+   with it, and thins out toward the table at its top and at its side, so it has no edge. */
+.play-ask[data-open="true"] {
+  padding-top: 56px;
+  background: linear-gradient(to top, rgba(var(--w-deep), 0.97) 0%, rgba(var(--w-deep), 0.94) calc(100% - 64px), rgba(var(--w-deep), 0) 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 20px);
+  mask-image: linear-gradient(to right, transparent, #000 20px);
+}
+.play-ask[data-open="true"][data-narrow="true"] {
+  padding-top: 6px;
+  background: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.play-ask[aria-busy="true"] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.play-ask-body {
+  min-height: 0;
+  padding-bottom: 10px;
+}
+.play-ask-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px clamp(16px, 2vw, 34px);
+}
+.play-ask-text {
+  min-width: min(11rem, 100%);
+  flex: 1 1 11rem;
+  text-align: right;
+}
+.play-ask[data-narrow="true"] .play-ask-text {
+  text-align: left;
+}
+.play-ask-title {
+  font-size: clamp(14px, 1.7vh, 17px);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.play-ask-detail {
+  padding-top: 2px;
+  font-size: clamp(11.5px, 1.2vh, 13px);
+  opacity: 0.6;
+  text-wrap: pretty;
+}
+.play-ask-answers {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 clamp(14px, 1.8vw, 30px);
+  max-width: 100%;
+}
+
+/* The card a question is about: one line of caps and one of its text, and its picture as a small square at the end. */
+.play-ask-source {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--hit);
+  flex: none;
+  align-items: center;
+  align-self: flex-end;
+  gap: 12px;
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: calc(var(--caps) * 0.9);
+  text-align: right;
+  cursor: pointer;
+}
+.play-ask[data-narrow="true"] .play-ask-source {
+  flex-direction: row-reverse;
+  align-self: flex-start;
+  text-align: left;
+}
+.play-ask-source:hover .play-ask-thumb {
+  outline: 1px solid var(--w-accent);
+  outline-offset: 0;
+}
+.play-ask-rules {
+  display: block;
+  overflow: hidden;
+  padding-top: 2px;
+  font-size: clamp(11.5px, 1.2vh, 13px);
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+  opacity: 0.6;
+}
+.play-ask-thumb {
+  display: block;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  background-color: color-mix(in srgb, var(--ink) 8%, rgb(var(--w-deep)));
+  background-repeat: no-repeat;
+}
+
+/* The keys of the open question, on one dim line under the answers. Wide screens with a keyboard only. */
+.play-keys {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: 0 1.5em;
+  overflow: hidden;
+  padding-top: 1px;
+  font-size: calc(var(--caps) * 0.86);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  opacity: 0.42;
+}
+.play-keys kbd {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--w-accent);
+}
+@media (hover: none), (pointer: coarse) {
+  .play-keys {
+    display: none;
+  }
+}
+
+/* A plain list: one line for each entry, a one-pixel rule between. */
+.play-list > li + li {
+  border-top: 1px solid var(--rule);
+}
+.play-opt {
+  display: flex;
+  width: 100%;
+  min-height: var(--hit);
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.play-opt:hover {
+  color: color-mix(in srgb, var(--w-accent) 55%, var(--ink));
+}
+.play-opt[aria-pressed="true"] {
+  color: var(--w-accent);
+}
+.play-opt[aria-pressed="true"]::before {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  background: var(--w-accent);
+  content: "";
+  transform: rotate(45deg);
+}
+/* The number that takes an option from the keyboard. */
+.play-opt-key {
+  width: 1.1em;
+  flex: none;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  opacity: 0.45;
+}
+@media (hover: none), (pointer: coarse) {
+  .play-opt-key {
+    display: none;
+  }
+}
+.play-line {
+  display: flex;
+  min-height: var(--hit);
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+/* A square control holding one sign: a caret, a plus, a minus. */
+.play-sign {
+  display: inline-flex;
+  width: var(--hit);
+  height: var(--hit);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  opacity: 0.7;
+  cursor: pointer;
+}
+.play-sign:hover:not(:disabled) {
+  color: var(--w-accent);
+  opacity: 1;
+}
+.play-sign:disabled {
+  opacity: 0.22;
+  cursor: default;
+}
+
+/* The number of a count: a press on it lets it be typed. */
+.play-count {
+  min-height: var(--hit);
+  color: inherit;
+  cursor: text;
+}
+.play-count:disabled {
+  cursor: default;
+}
+.play-count-input {
+  width: 3.2ch;
+  min-width: 2.5rem;
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--w-accent);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  outline: none;
+  box-sizing: content-box;
+}
+
+/* The game is waiting for this player: a one-pixel line of the world's light along the lower edge. */
+.play-waiting {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 30%;
+  z-index: 21;
+  height: 1px;
+  background: linear-gradient(to right, transparent, var(--w-accent));
+  box-shadow: 0 0 1.6vh var(--w-accent);
+  pointer-events: none;
+}
+
+/* ---- The stack ---- */
+
+/* A column at the right edge, under the top band: the painting darkens toward that edge behind it, with no box. */
+.play-stack {
+  position: absolute;
+  z-index: 12;
+  text-align: right;
+}
+.play-stack::before {
+  position: absolute;
+  inset: -46px -14px -56px -12px;
+  z-index: -1;
+  background: linear-gradient(to left, rgba(var(--w-deep), 0.9) 0%, rgba(var(--w-deep), 0.78) 58%, rgba(var(--w-deep), 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 46px, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 46px, #000 calc(100% - 56px), transparent);
+  content: "";
+  pointer-events: none;
+}
+.play-stack-head {
+  display: flex;
+  height: 26px;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0.6em;
+}
+.play-stack-next {
+  display: flex;
+  height: 20px;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding-bottom: 5px;
+  color: var(--w-accent);
+  font-size: calc(var(--caps) * 0.86);
+}
+.play-stack-entry {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  color: var(--ink);
+  text-align: right;
+  cursor: pointer;
+}
+.play-stack-thumb {
+  display: block;
+  width: 100%;
+  flex: none;
+  background-color: color-mix(in srgb, var(--ink) 8%, rgb(var(--w-deep)));
+  background-repeat: no-repeat;
+}
+/* The one that resolves next: a one-pixel line of the world's light over its picture. */
+.play-stack-entry[data-first] .play-stack-thumb {
+  box-shadow: 0 -1px 0 var(--w-accent);
+}
+.play-stack-entry:hover .play-stack-thumb,
+.play-stack-entry[data-lit] .play-stack-thumb,
+.play-stack-entry[data-pick] .play-stack-thumb {
+  outline: 1px solid var(--w-accent);
+}
+/* An entry that can be chosen for the open question glows like a card that can; one that is chosen, more. */
+.play-stack-entry[data-pick] .play-stack-thumb {
+  box-shadow: 0 0 14px -2px var(--w-accent);
+}
+.play-stack-entry[data-pick="chosen"] .play-stack-thumb {
+  outline-width: 2px;
+  box-shadow: 0 0 20px 0 var(--w-accent);
+}
+.play-stack-name {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 17px;
+  -webkit-box-orient: vertical;
+}
+.play-stack-entry:hover .play-stack-name,
+.play-stack-entry[data-lit] .play-stack-name {
+  color: var(--w-accent);
+}
+.play-stack-facts {
+  display: block;
+  max-height: 28px;
+  overflow: hidden;
+  font-size: calc(var(--caps) * 0.86);
+  line-height: 14px;
+}
+.play-stack-facts > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.6;
+}
+.play-stack-facts > .play-stack-targets {
+  opacity: 0.9;
+}
+.play-stack-targets > svg {
+  display: inline;
+  margin-right: 0.5em;
+  vertical-align: -0.05em;
+  color: var(--w-accent);
+}
+/* In a sheet (a phone, the overview) the same entries are a plain list. */
+.play-stack-list > li + li {
+  margin-top: 14px;
+}
+.play-stack-list .play-stack-entry,
+.play-stack-list .play-stack-next {
+  text-align: left;
+  justify-content: flex-start;
+}
+
+/* ---- What opens: the menu, the log, a card, a pile ---- */
+
+/* A sheet: the world's shadow, square, no edge. `.play-panel` is the name the card sheets already use. */
 .play-panel {
-  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  backdrop-filter: blur(16px) saturate(1.4);
-  box-shadow:
-    inset 0 1px 0 var(--key-hi),
-    0 18px 50px rgba(0, 0, 0, 0.55);
+  border: 0;
+  border-radius: 0;
+  background: rgba(var(--w-deep), 0.97);
+}
+
+.play-menu {
+  position: absolute;
+  top: 100%;
+  right: -28px;
+  display: flex;
+  width: 320px;
+  max-width: 100vw;
+  max-height: calc(100dvh - 56px);
+  flex-direction: column;
+  padding: 4px 28px 18px;
+  background: rgb(var(--w-deep));
+  white-space: normal;
+}
+.play-band-top[data-narrow="true"] .play-menu {
+  right: -10px;
+  padding-inline: 16px;
+}
+.play-menu-group + .play-menu-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+.play-menu-head {
+  display: flex;
+  height: 26px;
+  align-items: flex-end;
+  justify-content: space-between;
+  font-size: calc(var(--caps) * 0.92);
+  opacity: 0.5;
+}
+.play-menu-row {
+  display: flex;
+  width: 100%;
+  min-height: var(--hit);
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.play-menu-row:hover:not(:disabled) {
+  color: color-mix(in srgb, var(--w-accent) 55%, var(--ink));
+}
+.play-menu-row > .play-caps {
+  flex: none;
+  color: var(--w-accent);
+}
+.play-menu-row[aria-checked="false"] > .play-caps {
+  color: var(--ink);
+  opacity: 0.45;
+}
+.play-menu-row[data-tone="hot"] {
+  color: var(--w-hot);
+}
+/* Card readability: a name, a thin line with a small square on it, the value. */
+.play-menu-reset {
+  min-height: 26px;
+  color: var(--w-accent);
+  opacity: 1;
+  cursor: pointer;
+}
+.play-menu-reset:disabled {
+  color: var(--ink);
+  opacity: 0.45;
+  cursor: default;
+}
+.play-range-row {
+  cursor: default;
+}
+.play-range-name {
+  flex: none;
+  width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.play-range-value {
+  flex: none;
+  width: 44px;
+  text-align: right;
+  font-size: 13px;
+  opacity: 0.8;
+}
+.play-range {
+  flex: 1;
+  min-width: 0;
+  height: var(--hit);
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.play-range::-webkit-slider-runnable-track {
+  height: 1px;
+  background: color-mix(in srgb, var(--ink) 35%, transparent);
+}
+.play-range::-moz-range-track {
+  height: 1px;
+  background: color-mix(in srgb, var(--ink) 35%, transparent);
+}
+.play-range::-webkit-slider-thumb {
+  width: 10px;
+  height: 10px;
+  margin-top: -4.5px;
+  border: 0;
+  border-radius: 0;
+  background: var(--w-accent);
+  -webkit-appearance: none;
+}
+.play-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 0;
+  background: var(--w-accent);
+}
+.play-range:focus-visible {
+  outline: 1px solid var(--w-accent);
+  outline-offset: 2px;
+}
+
+/* The log: plain lines that rise from the lower left on a wide screen, a sheet from the bottom on a phone. */
+.play-log {
+  position: absolute;
+  z-index: 19;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 64px 64px 0 28px;
+  background: rgba(var(--w-deep), 0.95);
+  /* No edge: the shadow thins out toward the table, at its top and at its side. */
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent), linear-gradient(to bottom, transparent, #000 64px);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent), linear-gradient(to bottom, transparent, #000 64px);
+  mask-composite: intersect;
+}
+.play-log-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 6px;
+}
+.play-log-last {
+  display: flex;
+  max-width: 100%;
+  height: var(--hit);
+  align-items: flex-end;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+  opacity: 0.5;
+  cursor: pointer;
+}
+.play-log-last > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.play-log-last:hover {
+  opacity: 0.9;
+}
+
+/* The amount of a hit, written by the stage above the card it struck (painted.ts hitNumber): the table's number
+   style in the world's heat, with a dark edge so it reads on any painting. The stage moves and fades it. */
+.play-hit-num {
+  position: absolute;
+  z-index: 2;
+  font-size: clamp(18px, 2.6vh, 28px);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--w-hot);
+  pointer-events: none;
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.95),
+    0 1px 8px rgba(0, 0, 0, 0.8);
+  transform: translate(-50%, -100%);
 }
 
 .play-rise {
-  animation: play-rise 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: play-rise 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 @keyframes play-rise {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
 }
 
@@ -217,16 +1095,79 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--text) 24%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--ink) 24%, transparent) transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .play-rail-row {
+  .play-act {
     transition: none;
   }
-  .play-priority,
   .play-delta,
+  :is(.play-seat-life, .play-own-life)[data-change],
   .play-rise {
     animation: none;
   }
+}
+
+/* ---- A card's menu (right click, long press, Shift+F10): the table menu's rows, at the pointer ---- */
+.play-cardmenu {
+  position: fixed;
+  z-index: 61;
+  right: auto;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(340px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  padding: 2px 20px 10px;
+}
+.play-cardmenu .play-menu-row {
+  justify-content: flex-start;
+  white-space: normal;
+  line-height: 1.3;
+}
+.play-cardmenu .play-menu-row:focus-visible {
+  outline: none;
+  color: color-mix(in srgb, var(--w-accent) 55%, var(--ink));
+  box-shadow: inset 2px 0 0 var(--w-accent);
+  padding-left: 10px;
+}
+
+/* ---- No 3D in this browser: what to do, written where the battlefield would be ---- */
+.play-gl-off {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+}
+.play-gl-off > div {
+  max-width: 460px;
+  pointer-events: auto;
+}
+.play-gl-off p + p {
+  padding-top: 10px;
+}
+
+/* Nudged by another player: one plain line under the top band and the one press that answers it. */
+.play-nudged {
+  position: absolute;
+  z-index: 46;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: 22px;
+  row-gap: 2px;
+  padding: 10px 16px 22px;
+  font-size: 16px;
+  text-align: center;
+  background: linear-gradient(to bottom, rgba(var(--w-deep), 0.94) 0%, rgba(var(--w-deep), 0.86) 55%, rgba(var(--w-deep), 0) 100%);
+}
+.play-nudged[data-narrow="true"] > span {
+  flex-basis: 100%;
 }

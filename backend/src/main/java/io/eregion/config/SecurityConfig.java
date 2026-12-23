@@ -93,8 +93,11 @@ public class SecurityConfig {
 		return new BCryptPasswordEncoder();
 	}
 
-	/** Not a bean on purpose: Spring MVC already registers a CorsConfigurationSource of its own. */
-	private static CorsConfigurationSource corsSource(CorsProperties properties) {
+	/**
+	 * Not a bean on purpose: Spring MVC already registers a CorsConfigurationSource of its own. The configured origins,
+	 * plus the site's current tunnel address when it runs behind one (PublicSite), read on every request.
+	 */
+	static CorsConfigurationSource corsSource(CorsProperties properties, PublicSite site) {
 		CorsConfiguration config = new CorsConfiguration();
 		config.setAllowedOrigins(properties.allowedOrigins());
 		config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
@@ -102,7 +105,19 @@ public class SecurityConfig {
 		config.setMaxAge(3600L);
 		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
 		source.registerCorsConfiguration("/api/**", config);
-		return source;
+		return request -> {
+			CorsConfiguration found = source.getCorsConfiguration(request);
+			String origin = request.getHeader("Origin");
+			if (found == null || !site.isTunnelOrigin(origin)) {
+				return found;
+			}
+			// A copy with its own list: the copy constructor shares the list, and adding to it would keep the origin for good.
+			CorsConfiguration withTunnel = new CorsConfiguration(found);
+			List<String> origins = new java.util.ArrayList<>(found.getAllowedOrigins() == null ? List.of() : found.getAllowedOrigins());
+			origins.add(origin);
+			withTunnel.setAllowedOrigins(origins);
+			return withTunnel;
+		};
 	}
 
 	/**
@@ -122,7 +137,7 @@ public class SecurityConfig {
 	}
 
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, CorsProperties corsProperties, JwtDecoder jwtDecoder, JwtProperties jwtProperties,
+	SecurityFilterChain securityFilterChain(HttpSecurity http, CorsProperties corsProperties, PublicSite site, JwtDecoder jwtDecoder, JwtProperties jwtProperties,
 			@org.springframework.beans.factory.annotation.Value("${eregion.rate.proxy-secret:}") String proxySecret,
 			@org.springframework.beans.factory.annotation.Value("${eregion.play.bridge-secret:}") String bridgeSecret) throws Exception {
 		checkBridgeSecret(bridgeSecret, jwtProperties.secret(), proxySecret);
@@ -137,7 +152,7 @@ public class SecurityConfig {
 				.headers(headers -> headers
 						.referrerPolicy(referrer -> referrer.policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
 						.addHeaderWriter(new org.springframework.security.web.header.writers.StaticHeadersWriter("Permissions-Policy", "camera=(), microphone=(), geolocation=()")))
-				.cors(c -> c.configurationSource(corsSource(corsProperties)))
+				.cors(c -> c.configurationSource(corsSource(corsProperties, site)))
 				.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(auth -> auth
 						.requestMatchers("/api/auth/**", "/api/health", "/error", "/api/digest/unsubscribe").permitAll()
@@ -146,7 +161,7 @@ public class SecurityConfig {
 						// Only the play bridge, let in by BridgeOnlyFilter; without that filter these paths stay shut.
 						.requestMatchers("/api/play/bridge/**").hasRole(BridgeOnlyFilter.ROLE)
 						.anyRequest().authenticated())
-				.addFilterBefore(new SameOriginFilter(corsProperties.allowedOrigins()), BearerTokenAuthenticationFilter.class)
+				.addFilterBefore(new SameOriginFilter(corsProperties.allowedOrigins(), site::isTunnelOrigin), BearerTokenAuthenticationFilter.class)
 				.oauth2ResourceServer(oauth -> oauth
 						.bearerTokenResolver(new SessionTokenResolver(jwtDecoder))
 						.jwt(Customizer.withDefaults()));

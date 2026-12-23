@@ -122,11 +122,11 @@ public final class Sequencers {
                     UUID defender = wanted.get(current);
                     if (defender != null && ask.candidates().contains(defender)) {
                         e.uuid(defender);
-                    } else {
-                        abort = "That creature cannot attack that player or permanent.";
-                        e.bool(false);
+                        return Result.WAIT;
                     }
-                    return Result.WAIT;
+                    // Not a defender the engine allows for this creature. Declining here makes XMage ask again
+                    // (forever, for a required choice): the engine's own question goes to the player instead.
+                    return Result.refused("That creature cannot attack that player or permanent. Choose what it attacks.");
                 }
                 case ATTACKERS -> {
                     if (abort != null) {
@@ -176,16 +176,31 @@ public final class Sequencers {
 
     // ------------------------------------------------------------------ blockers
 
-    /** Declares a whole set of blocks: blocker, then the attacker when the engine asks, then done. */
+    /**
+     * Declares a whole set of blocks: blocker, then the attacker when the engine asks, then done. A blocker may be
+     * given several attackers (CR 509.1a with an ability such as Palace Guard's): it is clicked once per attacker.
+     */
     public static final class Block implements Sequencer {
-        private final Map<UUID, UUID> wanted;
-        private final Set<UUID> attempted = new HashSet<>();
+        private final Map<UUID, Set<UUID>> wanted;
+        private final Set<String> attempted = new HashSet<>();
         private final Set<UUID> removed = new HashSet<>();
         private UUID current;
+        private UUID currentAttacker;
         private String abort;
 
         public Block(Map<UUID, UUID> blockerToAttacker) {
-            this.wanted = new LinkedHashMap<>(blockerToAttacker);
+            this.wanted = new LinkedHashMap<>();
+            blockerToAttacker.forEach((b, a) -> wanted.put(b, new java.util.LinkedHashSet<>(List.of(a))));
+        }
+
+        private Block(Map<UUID, Set<UUID>> blockerToAttackers, boolean several) {
+            this.wanted = new LinkedHashMap<>();
+            blockerToAttackers.forEach((b, a) -> wanted.put(b, new java.util.LinkedHashSet<>(a)));
+        }
+
+        /** Blocks where one blocker may stop several attackers. */
+        public static Block several(Map<UUID, Set<UUID>> blockerToAttackers) {
+            return new Block(blockerToAttackers, true);
         }
 
         @Override
@@ -205,31 +220,34 @@ public final class Sequencers {
         public Result next(Ask ask, Engine e) {
             switch (ask.kind()) {
                 case BLOCK_TARGET -> {
-                    UUID attacker = wanted.get(current);
-                    if (attacker != null && ask.candidates().contains(attacker)) {
-                        e.uuid(attacker);
-                    } else {
-                        abort = "That creature cannot block that attacker.";
-                        e.bool(false);
+                    if (currentAttacker != null && ask.candidates().contains(currentAttacker)) {
+                        e.uuid(currentAttacker);
+                        return Result.WAIT;
                     }
-                    return Result.WAIT;
+                    // Declining makes XMage ask again: the engine's own question goes to the player instead.
+                    return Result.refused("That creature cannot block that attacker. Choose what it blocks.");
                 }
                 case BLOCKERS -> {
                     if (abort != null) {
                         return Result.refused(abort);
                     }
-                    if (current != null && !blocksWanted(ask, current)) {
-                        if (ask.blocks().containsKey(current)) {
-                            // XMage did not ask which attacker: this creature could block only one of
-                            // them and XMage put it there. That is not what was answered, so the block
-                            // is taken back before the answer is refused.
-                            abort = "That creature cannot block that attacker.";
-                            UUID wrong = current;
-                            current = null;
-                            e.uuid(wrong);
-                            return Result.WAIT;
+                    if (current != null) {
+                        Set<UUID> blocked = ask.blocks().get(current);
+                        if (blocked == null || !blocked.contains(currentAttacker)) {
+                            if (blocked != null && !wanted.get(current).containsAll(blocked)) {
+                                // XMage did not ask which attacker: this creature could block only one of
+                                // them and XMage put it there. That is not what was answered, so the block
+                                // is taken back before the answer is refused.
+                                abort = "That creature cannot block that attacker.";
+                                UUID wrong = current;
+                                current = null;
+                                e.uuid(wrong);
+                                return Result.WAIT;
+                            }
+                            return Result.refused(wanted.get(current).size() > 1
+                                    ? "That creature cannot block all of those attackers."
+                                    : "The engine did not accept that block.");
                         }
-                        return Result.refused("The engine did not accept that block.");
                     }
                     return advance(ask, e);
                 }
@@ -239,27 +257,30 @@ public final class Sequencers {
             }
         }
 
-        private boolean blocksWanted(Ask ask, UUID blocker) {
-            Set<UUID> blocked = ask.blocks().get(blocker);
-            return blocked != null && blocked.contains(wanted.get(blocker));
-        }
-
         private Result advance(Ask ask, Engine e) {
             current = null;
-            for (UUID declared : ask.blocks().keySet()) {
-                if ((!wanted.containsKey(declared) || !blocksWanted(ask, declared)) && removed.add(declared)) {
-                    e.uuid(declared);
+            currentAttacker = null;
+            for (Map.Entry<UUID, Set<UUID>> d : ask.blocks().entrySet()) {
+                Set<UUID> want = wanted.get(d.getKey());
+                if ((want == null || !want.containsAll(d.getValue())) && removed.add(d.getKey())) {
+                    e.uuid(d.getKey());
                     return Result.WAIT;
                 }
             }
-            for (UUID b : wanted.keySet()) {
-                if (!blocksWanted(ask, b)) {
-                    if (!attempted.add(b)) {
-                        return Result.refused("The engine did not accept that block.");
+            for (Map.Entry<UUID, Set<UUID>> w : wanted.entrySet()) {
+                Set<UUID> blocked = ask.blocks().getOrDefault(w.getKey(), Set.of());
+                for (UUID a : w.getValue()) {
+                    if (!blocked.contains(a)) {
+                        if (!attempted.add(w.getKey() + ">" + a)) {
+                            return Result.refused(w.getValue().size() > 1
+                                    ? "That creature cannot block all of those attackers."
+                                    : "The engine did not accept that block.");
+                        }
+                        current = w.getKey();
+                        currentAttacker = a;
+                        e.uuid(current);
+                        return Result.WAIT;
                     }
-                    current = b;
-                    e.uuid(b);
-                    return Result.WAIT;
                 }
             }
             e.bool(true);

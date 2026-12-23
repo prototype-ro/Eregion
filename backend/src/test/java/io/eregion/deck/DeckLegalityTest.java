@@ -61,6 +61,24 @@ class DeckLegalityTest {
 	}
 
 	@Test
+	void everyIssueCarriesACodeAndItsNumbers() {
+		List<Line> deck = List.of(
+				new Line(UUID.randomUUID(), "Lead", "commander", 1, "G", "Legendary Creature", "", "legal"),
+				new Line(UUID.randomUUID(), "Forest", "main", 126, "G", "Basic Land", "", "legal"),
+				new Line(UUID.randomUUID(), "Twin", "main", 2, "G", "Instant", "", "legal"),
+				new Line(UUID.randomUUID(), "Bolt", "main", 1, "R", "Instant", "", "banned"));
+		List<DeckLegality.Issue> found = DeckLegality.check(deck);
+
+		assertThat(found).extracting(DeckLegality.Issue::code).containsExactly("size", "copies", "color_identity", "banned");
+		assertThat(found.get(0)).extracting(DeckLegality.Issue::count, DeckLegality.Issue::limit).containsExactly(130, 100);
+		assertThat(found.get(1)).extracting(DeckLegality.Issue::count, DeckLegality.Issue::cards).containsExactly(1, List.of("Twin"));
+		assertThat(found.get(3).cards()).containsExactly("Bolt");
+		assertThat(found).extracting(DeckLegality.Issue::text).as("the sentences are the ones issues() gives").isEqualTo(DeckLegality.issues(deck));
+		assertThat(DeckLegality.check(List.of(new Line(UUID.randomUUID(), "Forest", "main", 100, "", "Basic Land", "", "legal"))))
+				.extracting(DeckLegality.Issue::code).containsExactly("no_commander");
+	}
+
+	@Test
 	void theSharedFileHasEnoughCases() throws IOException {
 		assertThat(JsonMapper.builder().build().readTree(Files.readString(CASES)).get("cases").size()).isGreaterThan(30);
 	}

@@ -214,6 +214,8 @@ export interface MatInput {
   stepping: ReadonlySet<ObjectId>;
   /** Objects that are not on this mat for now (attackers standing at the defender's edge). */
   away: ReadonlySet<ObjectId>;
+  /** Lay the battlefield out in the order given, unsorted: while slots are held (reflow.ts), nothing moves. */
+  keepOrder?: boolean;
 }
 
 export function planMat(input: MatInput): MatPlan {
@@ -228,7 +230,7 @@ export function planMat(input: MatInput): MatPlan {
   const lanes = { creatures: [] as GameObject[], lands: [] as GameObject[], others: [] as GameObject[] };
   for (const object of hosts) lanes[laneOf(object)].push(object);
   // Lands of a kind side by side, so the row reads as a mana base.
-  lanes.lands.sort((a, b) => a.name.localeCompare(b.name) || Number(a.tapped) - Number(b.tapped));
+  if (!input.keepOrder) lanes.lands.sort((a, b) => a.name.localeCompare(b.name) || Number(a.tapped) - Number(b.tapped));
 
   const cards: MatCard[] = [];
   const landsW = FIELD_W * LANDS_SHARE - 0.25;

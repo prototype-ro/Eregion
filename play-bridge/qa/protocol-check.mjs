@@ -7,7 +7,12 @@ const STAGES = ["pregame", "playing", "over"];
 const PHASES = ["beginning", "main1", "combat", "main2", "ending"];
 const KINDS = ["card", "token", "spell", "ability", "emblem"];
 const COLORS = ["W", "U", "B", "R", "G", "C"];
-const PASS_UNTIL = ["nextStep", "stackEmpty", "endOfTurn", "myTurn"];
+const PASS_UNTIL = ["nextStep", "stackEmpty", "endOfTurn", "myTurn", "endStep", "nextMain", "endStepBeforeMyTurn"];
+const FLOWS = ["respond", "main", "afterCombat", "combat", "held"];
+const MANUAL_STATUS = ["asking", "queued", "done", "refused", "denied"];
+const MANUAL_LEVELS = ["strict", "relaxed", "free"];
+const SEAT_MANUAL = ["life", "counters", "draw", "mill", "scry", "surveil", "shuffle", "untapAll", "token"];
+const OBJECT_MANUAL = ["toHand", "toGraveyard", "toExile", "toLibraryTop", "toLibraryBottom", "toBattlefield", "toBattlefieldBack", "toBattlefieldFaceDown", "tap", "untap", "counters", "pt", "control", "tokenCopy", "faceDown", "faceUp", "transform", "flip", "reveal"];
 const PROMPT_KINDS = ["priority", "yesNo", "pick", "choice", "number", "mana", "attackers", "blockers", "order", "piles", "distribute", "mulligan"];
 
 export class Checker {
@@ -122,6 +127,45 @@ export class Checker {
         this.str(m.seat, "presence.seat", m);
         this.num(m.at, "presence.at", m);
         break;
+      // Hidden steps, manual mode, liveness and the social channel (protocol.md, 2026-12-16 and 2026-12-23).
+      case "flow":
+        this.keys(m, ["t", "hold"], "flow");
+        this.bool(m.hold, "flow.hold", m);
+        break;
+      case "manual":
+        this.keys(m, ["t", "id", "status", "message"], "manual", ["t", "id", "status"]);
+        this.str(m.id, "manual.id", m);
+        this.enumv(m.status, MANUAL_STATUS, "manual.status", m);
+        if ("message" in m) this.str(m.message, "manual.message", m);
+        break;
+      case "beat":
+        this.keys(m, ["t"], "beat");
+        break;
+      case "nudged":
+        this.keys(m, ["t", "by", "awayInMs"], "nudged");
+        this.str(m.by, "nudged.by", m);
+        this.num(m.awayInMs, "nudged.awayInMs", m);
+        break;
+      case "chat":
+        this.keys(m, ["t", "id", "from", "name", "text", "at", "spectator"], "chat", ["t", "id", "from", "name", "text", "at"]);
+        this.num(m.id, "chat.id", m);
+        this.str(m.from, "chat.from", m, true);
+        this.str(m.name, "chat.name", m);
+        this.str(m.text, "chat.text", m);
+        this.num(m.at, "chat.at", m);
+        break;
+      case "chatRefused":
+        this.keys(m, ["t", "reason", "waitMs"], "chatRefused", ["t", "reason"]);
+        this.enumv(m.reason, ["slow", "long", "empty"], "chatRefused.reason", m);
+        break;
+      case "spectators":
+        this.keys(m, ["t", "names"], "spectators");
+        this.arr(m.names, "spectators.names", m);
+        break;
+      case "rematch":
+        this.keys(m, ["t", "status", "votes", "needed", "room", "message"], "rematch", ["t", "status", "votes", "needed"]);
+        this.enumv(m.status, ["idle", "open", "starting", "ready", "failed"], "rematch.status", m);
+        break;
       default:
         this.v(`unknown message type ${JSON.stringify(t)}`, m);
     }
@@ -129,7 +173,16 @@ export class Checker {
 
   state(s, ctx) {
     const W = "TableState";
-    if (!this.keys(s, ["stage", "turn", "phase", "step", "activeSeat", "prioritySeat", "seats", "stack", "combat"], W)) return;
+    const stateFields = ["stage", "turn", "phase", "step", "activeSeat", "prioritySeat", "seats", "stack", "combat"];
+    // dayNight is optional (added in stage 1, still v1): "day", "night" or null.
+    if (!this.keys(s, [...stateFields, "dayNight", "startingSeat", "manual"], W, stateFields)) return;
+    if (s.manual !== undefined && this.keys(s.manual, ["level", "ask"], `${W}.manual`)) {
+      this.enumv(s.manual.level, MANUAL_LEVELS, `${W}.manual.level`, s.manual);
+      this.bool(s.manual.ask, `${W}.manual.ask`, s.manual);
+    }
+    ctx.manualLevel = s.manual ? s.manual.level : null;
+    this.str(s.startingSeat ?? null, `${W}.startingSeat`, {}, true);
+    if (s.dayNight !== undefined && s.dayNight !== null && !["day", "night"].includes(s.dayNight)) this.v(`${W}.dayNight: not "day", "night" or null`, { dayNight: s.dayNight });
     this.enumv(s.stage, STAGES, `${W}.stage`, pick(s));
     this.num(s.turn, `${W}.turn`, pick(s));
     this.enumv(s.phase, PHASES, `${W}.phase`, pick(s), true);
@@ -173,8 +226,21 @@ export class Checker {
   seat(seat, ctx, seatIds, objIds) {
     const W = "Seat";
     const fields = ["id", "name", "userId", "connected", "lost", "life", "counters", "commanderDamage", "manaPool", "handCount", "libraryCount", "hand", "battlefield", "graveyard", "exile", "command", "sleeve", "playmat"];
-    if (!this.keys(seat, fields, W)) return;
+    // monarch, initiative and designations are optional (added in stage 1, still v1).
+    if (!this.keys(seat, [...fields, "monarch", "initiative", "designations", "pregame", "manual"], W, fields)) return;
+    if (seat.manual !== undefined && this.arr(seat.manual, `${W}.manual`, { id: seat.id })) {
+      for (const k of seat.manual) this.enumv(k, SEAT_MANUAL, `${W}.manual[]`, { id: seat.id, manual: seat.manual });
+      if (ctx.manualLevel === "strict" || ctx.manualLevel === null) this.v(`${W}.manual sent on a strict table or one without manual mode`, { id: seat.id, level: ctx.manualLevel });
+    }
+    if (seat.pregame !== undefined && seat.pregame !== null) {
+      if (this.keys(seat.pregame, ["state", "mulligans"], `${W}.pregame`)) {
+        this.enumv(seat.pregame.state, ["deciding", "bottom", "kept"], `${W}.pregame.state`, seat.pregame);
+        this.num(seat.pregame.mulligans, `${W}.pregame.mulligans`, seat.pregame);
+      }
+    }
     const short = { id: seat.id, name: seat.name };
+    for (const k of ["monarch", "initiative"]) if (seat[k] !== undefined) this.bool(seat[k], `${W}.${k}`, short);
+    if (seat.designations !== undefined && this.arr(seat.designations, `${W}.designations`, short)) for (const d of seat.designations) this.str(d, `${W}.designations[]`, short);
     this.str(seat.id, `${W}.id`, short);
     if (typeof seat.id === "string" && !/^\d+$/.test(seat.id)) this.v(`${W}.id is not a lobby seat number`, short);
     this.str(seat.name, `${W}.name`, short);
@@ -205,8 +271,21 @@ export class Checker {
   object(o, zone, seatIds, objIds) {
     const W = "GameObject";
     const fields = ["id", "name", "faceDown", "kind", "typeLine", "manaCost", "rulesText", "power", "toughness", "loyalty", "owner", "controller", "tapped", "summoningSick", "counters", "damage", "attachedTo", "targets", "isCommander", "image", "canAct"];
-    if (!this.keys(o, fields, W)) return;
+    // basePower and baseToughness are optional (added 2026-12-15, still v1): absent, null or a whole number as text.
+    // actions and otherFace are optional too (added in stage 1, still v1); source on stack abilities (2026-12-16).
+    if (!this.keys(o, [...fields, "basePower", "baseToughness", "actions", "otherFace", "source", "manual"], W, fields)) return;
+    if (o.manual !== undefined && this.arr(o.manual, `${W}.manual`, { id: o.id, name: o.name })) {
+      for (const k of o.manual) this.enumv(k, OBJECT_MANUAL, `${W}.manual[]`, { id: o.id, name: o.name, manual: o.manual });
+      if (zone === "stack") this.v(`${W}.manual on a stack object`, { id: o.id, name: o.name, manual: o.manual });
+    }
     const short = { zone, id: o.id, name: o.name, kind: o.kind, owner: o.owner, controller: o.controller };
+    if (typeof o.rulesText === "string" && o.rulesText.includes("{this}")) this.v(`${W}: rulesText still says {this}`, { ...short, rulesText: o.rulesText.slice(0, 80) });
+    if (o.source !== undefined && o.source !== null && typeof o.source !== "string") this.v(`${W}.source: not an id`, short);
+    for (const k of ["basePower", "baseToughness"]) {
+      if (o[k] === undefined || o[k] === null) continue;
+      if (typeof o[k] !== "string" || !/^-?\d+$/.test(o[k])) this.v(`${W}.${k}: expected a whole number as text or null`, { ...short, [k]: o[k] });
+      else if (o.power === null || o.toughness === null) this.v(`${W}.${k} set on an object with no power and toughness`, { ...short, [k]: o[k] });
+    }
     this.str(o.id, `${W}.id`, short);
     if (objIds) {
       if (objIds.has(o.id)) this.v(`${W}.id appears twice in one state`, short);
@@ -234,8 +313,19 @@ export class Checker {
     this.arr(o.targets, `${W}.targets`, short);
     this.bool(o.isCommander, `${W}.isCommander`, short);
     this.bool(o.canAct, `${W}.canAct`, short);
+    if (o.actions !== undefined && this.arr(o.actions, `${W}.actions`, short)) {
+      if (!o.canAct) this.v(`${W}.actions on an object that cannot act`, short);
+      for (const a of o.actions) if (this.keys(a, ["key", "label"], `${W}.actions[]`)) { this.str(a.key, `${W}.actions[].key`, short); this.str(a.label, `${W}.actions[].label`, short); }
+    }
+    if (o.otherFace !== undefined) {
+      const ff = ["name", "typeLine", "manaCost", "rulesText"];
+      if (this.keys(o.otherFace, [...ff, "power", "toughness", "loyalty"], `${W}.otherFace`, ff)) for (const k of ff) this.str(o.otherFace[k], `${W}.otherFace.${k}`, short);
+      if (o.faceDown || o.name === "") this.v(`${W}.otherFace on a hidden object`, short);
+    }
     if (o.image !== null) {
-      if (this.keys(o.image, ["setCode", "collectorNumber", "normal", "artCrop", "back"], "CardImage")) {
+      const imageFields = ["setCode", "collectorNumber", "normal", "artCrop", "back"];
+      if (o.image && o.image.face !== undefined && !["front", "back"].includes(o.image.face)) this.v(`CardImage.face: not "front" or "back"`, short);
+      if (this.keys(o.image, [...imageFields, "face"], "CardImage", imageFields)) {
         this.str(o.image.setCode, "CardImage.setCode", short);
         this.str(o.image.collectorNumber, "CardImage.collectorNumber", short);
         this.str(o.image.normal, "CardImage.normal", short);
@@ -245,33 +335,68 @@ export class Checker {
     }
     if (o.name === "" && o.image !== null) this.v(`${W}: hidden object (name "") carries an image`, short);
     if (o.kind === "card" && o.name !== "" && o.image === null && zone !== "stack") this.v(`${W}: visible card without image`, short);
-    if (o.kind === "spell" && o.image === null) this.v(`${W}: spell on the stack without image`, short);
+    // A face-down spell is blank for everyone but its controller ("Face down" in protocol.md).
+    if (o.kind === "spell" && o.image === null && o.name !== "") this.v(`${W}: spell on the stack without image`, short);
     if (zone !== "battlefield" && (o.tapped || o.damage)) this.v(`${W}: tapped/damage set outside the battlefield`, short);
   }
 
   prompt(p, ctx) {
+    if (JSON.stringify([p.text, p.options || null]).includes("{this}")) this.v("Prompt: text still says {this}", { text: p.text });
     const W = "Prompt";
     const base = ["id", "text", "source", "cancellable", "kind"];
     const extra = {
-      priority: ["canPass", "passUntil"],
-      yesNo: ["yes", "no"],
-      pick: ["min", "max", "objects", "seats", "optional", "shown"],
-      choice: ["options", "min", "max"],
+      priority: ["canPass", "passUntil", "canRespond", "held", "flow"],
+      yesNo: ["yes", "no", "purpose"],
+      pick: ["min", "max", "objects", "seats", "optional", "shown", "purpose"],
+      choice: ["options", "min", "max", "repeats", "suggested"],
       number: ["min", "max"],
-      mana: ["cost", "payable", "pool"],
+      mana: ["cost", "payable", "pool", "special"],
       attackers: ["canAttack", "defenders"],
       blockers: ["canBlock", "attackers"],
       order: ["objects", "shown"],
       piles: ["piles", "shown"],
-      distribute: ["total", "among", "min"],
-      mulligan: ["handSize"],
+      distribute: ["total", "among", "min", "totalMin", "limits"],
+      mulligan: ["handSize", "mulligans", "bottomIfKept", "nextFree", "hand"],
     };
     if (p === null || typeof p !== "object") return this.v(`${W}: not an object`, p);
     this.enumv(p.kind, PROMPT_KINDS, `${W}.kind`, p);
     if (!PROMPT_KINDS.includes(p.kind)) return;
     this.promptSamples[p.kind] = this.promptSamples[p.kind] || JSON.stringify(p).slice(0, 600);
     const K = `${W}(${p.kind})`;
-    this.keys(p, [...base, ...extra[p.kind]], K);
+    // Optional extras (added in stage 1, still v1): priority canRespond and held, mulligan mulligans and bottom,
+    // choice repeats (a mode that may be chosen more than once).
+    const optional = { priority: ["canRespond", "held", "flow"], mulligan: ["mulligans", "bottomIfKept", "nextFree", "hand"], pick: ["purpose"], choice: ["repeats", "suggested"], mana: ["special"],
+      yesNo: ["purpose"], distribute: ["totalMin", "limits"] }[p.kind] || [];
+    if (p.kind === "yesNo" && p.purpose !== undefined && p.purpose !== "manualApproval") this.v(`${K}.purpose: unknown value`, p);
+    // Hidden steps: the bridge under test always says why a seat is asked.
+    if (p.kind === "priority") {
+      if (p.flow === undefined) this.v(`${K}.flow missing (the adapter decides when a seat is asked and says why)`, p);
+      else this.enumv(p.flow, FLOWS, `${K}.flow`, p);
+    }
+    if (p.kind === "choice" && p.suggested !== undefined && this.arr(p.suggested, `${K}.suggested`, p)) {
+      if (p.suggested.length === 0 || p.suggested.length > 8) this.v(`${K}.suggested: none or more than 8 keys`, { suggested: p.suggested });
+      if ((p.options || []).length < 16) this.v(`${K}.suggested on a choice with fewer than 16 options`, { options: (p.options || []).length });
+      for (const k of p.suggested) if (!(p.options || []).some((o) => o.key === k)) this.v(`${K}.suggested has a key that is no option`, { key: k });
+    }
+    if (p.kind === "distribute") {
+      if (p.totalMin !== undefined) {
+        this.num(p.totalMin, `${K}.totalMin`, p);
+        if (p.totalMin > p.total) this.v(`${K}: totalMin above total`, p);
+      }
+      if (p.limits !== undefined && this.arr(p.limits, `${K}.limits`, p)) {
+        if (p.limits.length !== (p.among || []).length) this.v(`${K}.limits: not one row per entry of among`, p);
+        for (const row of p.limits) {
+          if (!this.keys(row, ["min", "max", "start"], `${K}.limits[]`)) continue;
+          for (const k of ["min", "max", "start"]) this.num(row[k], `${K}.limits[].${k}`, p);
+          if (row.min > row.max || row.start < row.min || row.start > row.max) this.v(`${K}.limits[]: min, start, max out of order`, row);
+        }
+      }
+    }
+    if (p.kind === "pick" && p.purpose !== undefined && p.purpose !== "mulliganBottom" && p.purpose !== "openingHand") this.v(`${K}.purpose: unknown value`, p);
+    this.keys(p, [...base, ...extra[p.kind]], K, [...base, ...extra[p.kind].filter((k) => !optional.includes(k))]);
+    if (p.kind === "priority" && p.canRespond !== undefined) this.bool(p.canRespond, `${K}.canRespond`, p);
+    if (p.kind === "priority" && p.held !== undefined) this.bool(p.held, `${K}.held`, p);
+    if (p.kind === "choice" && p.repeats !== undefined) this.bool(p.repeats, `${K}.repeats`, p);
     this.str(p.id, `${K}.id`, p);
     this.str(p.text, `${K}.text`, p);
     this.str(p.source, `${K}.source`, p, true);
@@ -337,6 +462,8 @@ export class Checker {
         }
         this.num(p.min, `${K}.min`, p);
         this.num(p.max, `${K}.max`, p);
+        if (p.min > p.max) this.v(`${K}: min > max`, p);
+        if (!p.repeats && Array.isArray(p.options) && p.max > p.options.length) this.v(`${K}: max above the options without repeats`, p);
         break;
       case "number":
         this.num(p.min, `${K}.min`, p);

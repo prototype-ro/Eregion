@@ -24,7 +24,8 @@ export function handHeight(width: number, height: number): number {
   return width < NARROW_BELOW ? 92 : clamp(height * 0.2, 128, 190);
 }
 
-export function planHand(ids: ObjectId[], width: number, height: number, raised: ObjectId | null = null): HandSlot[] {
+/** `lifted`: cards held a little above the rest (chosen to discard). */
+export function planHand(ids: ObjectId[], width: number, height: number, raised: ObjectId | null = null, lifted: ReadonlySet<ObjectId> = new Set()): HandSlot[] {
   const narrow = width < NARROW_BELOW;
   const band = handHeight(width, height);
   const w = narrow ? clamp(width / 5.2, 62, 84) : (band - 18) / CARD_RATIO;
@@ -39,6 +40,49 @@ export function planHand(ids: ObjectId[], width: number, height: number, raised:
   return ids.map((id, order) => {
     const off = order - mid;
     const up = id === raised;
-    return { id, x: start + order * step, y: baseY + off * off * (narrow ? 0.9 : 1.4) - (up ? h * (narrow ? 0.34 : 0.22) : 0), w, lean: up ? 0 : off * (narrow ? 0.03 : 0.035) };
+    const chosen = lifted.has(id);
+    return { id, x: start + order * step, y: baseY + off * off * (narrow ? 0.9 : 1.4) - (up ? h * (narrow ? 0.34 : 0.22) : 0) - (chosen ? h * (narrow ? 0.3 : 0.26) : 0), w, lean: up || chosen ? 0 : off * (narrow ? 0.03 : 0.035) };
   });
+}
+
+/** The stack as a column at the right edge of a wide screen: one entry for each object, its picture over its words. */
+export interface StackPlan {
+  /** The column's width, and how far its right edge is from the screen's. */
+  width: number;
+  right: number;
+  /** Where the first entry starts. */
+  top: number;
+  /** One entry's whole height, and its picture's share of it. */
+  pitch: number;
+  thumb: number;
+  /** How many lines a name may take. */
+  nameLines: 1 | 2;
+  /** How many entries are written out; the rest are counted in one line under them. */
+  shown: number;
+  /** The middle of each object's picture, top of the stack first. Those not written out share the last line. */
+  slots: { x: number; y: number }[];
+}
+
+/**
+ * Plans the stack column between the top band and the hand. `top` and `bottom` are what the bands take (the table's
+ * inset). The drawing and the words are laid out from this one plan, so a card flying to the stack lands on its entry.
+ */
+export function planStack(count: number, width: number, height: number, top: number, bottom: number): StackPlan {
+  const short = height < 860;
+  const thumb = short ? 44 : 54;
+  const nameLines = short ? 1 : 2;
+  const gap = short ? 10 : 12;
+  const pitch = thumb + 4 + nameLines * 17 + 28 + gap;
+  const first = top + 46;
+  const room = height - bottom - first;
+  const fit = Math.max(1, Math.floor((room + gap) / pitch));
+  // When not all fit, the last place is given to the line that counts the rest.
+  const shown = count <= fit ? count : Math.max(1, fit - 1);
+  // The field keeps 150px clear at the right (Table's inset): the column stays inside that, so it never lies over the
+  // zone slots or the rows, whatever the screen.
+  const colWidth = 124;
+  const right = 14;
+  const x = width - right - colWidth / 2;
+  const slots = Array.from({ length: count }, (_, order) => ({ x, y: first + Math.min(order, shown) * pitch + (order < shown ? thumb / 2 : 8) }));
+  return { width: colWidth, right, top: first, pitch, thumb, nameLines, shown, slots };
 }

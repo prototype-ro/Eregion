@@ -16,7 +16,7 @@ export function homeIndex(state: TableState, you: SeatId | null): number {
   return index < 0 ? 0 : index;
 }
 
-/** The seats whose tables hold these objects (battlefield, graveyard, exile, command zone). Hands and the stack are on screen in every view. */
+/** The seats whose tables hold these objects (battlefield, graveyard, exile, command zone). The stack is on screen in every view. */
 function boardsOf(state: TableState, ids: readonly string[], seats: readonly SeatId[] = []): number[] {
   // A choice may name a player as well as a card ("target player"): a seat id among the ids counts as that seat's table.
   const wanted = new Set<string>(ids);
@@ -26,6 +26,22 @@ function boardsOf(state: TableState, ids: readonly string[], seats: readonly Sea
     if (named.has(seat.id) || [seat.battlefield, seat.graveyard, seat.exile, seat.command].some((zone) => zone.some((object) => wanted.has(object.id)))) found.push(index);
   });
   return found;
+}
+
+/** Whether any of these objects is a card in the local player's hand. */
+function inOwnHand(state: TableState, you: SeatId | null, ids: readonly string[]): boolean {
+  const hand = state.seats.find((seat) => seat.id === you)?.hand;
+  return !!hand && hand.some((card) => ids.includes(card.id));
+}
+
+/**
+ * Whether this view draws the local player's hand face up. Only their own table does: at another player's table the
+ * hand on show is that player's, as sleeve backs, and over all the tables every hand is backs at its own seat. Another
+ * player's cards are never drawn face up, whatever an adapter sends.
+ */
+export function showsOwnHand(view: TableView, state: TableState | null, you: SeatId | null): boolean {
+  if (!state || you === null || view.kind !== "seat") return false;
+  return state.seats[view.index]?.id === you;
 }
 
 const toBoards = (boards: number[]): TableView | null => (boards.length === 0 ? null : boards.length === 1 ? { kind: "seat", index: boards[0] } : { kind: "overview" });
@@ -52,8 +68,12 @@ export function actionView(state: TableState, prompt: Prompt | null, you: SeatId
         // On the player's own turn their table is where they play. On someone else's they may be watching: stay.
         return state.activeSeat === you && state.combat.length === 0 ? mine : null;
       case "pick":
-        return toBoards(boardsOf(state, prompt.objects, prompt.seats));
+        // Cards of the player's own hand are only drawn at their own table: a choice among them is made there.
+        if (inOwnHand(state, you, prompt.objects)) return mine;
+        // Players are chosen where their names are, in the bands: only the cards' tables move the view.
+        return toBoards(boardsOf(state, prompt.objects));
       case "order":
+        if (inOwnHand(state, you, prompt.objects)) return mine;
         return toBoards(boardsOf(state, prompt.objects));
       case "distribute":
         return toBoards(boardsOf(state, prompt.among));

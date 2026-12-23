@@ -6,18 +6,19 @@ import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useMemo } from "react";
 import { TableLookPanel } from "@/components/play/look/TableLookPanel";
 import { api } from "@/lib/api";
-import { adapterFor, readTableAddress } from "@/lib/play/connect";
+import { adapterFor, readTableAddress, type TicketAnswer } from "@/lib/play/connect";
 import { fakeUser } from "@/lib/play/fakeUser";
 import { storedLooks } from "@/lib/play/looks";
 import { resolvedUrls } from "@/lib/play/looksFake";
+import { withMockSocial } from "@/lib/play/social/mockSocial";
 import { lobbyPath } from "@/lib/play/lobbyInvite";
 import { btn } from "@/lib/ui";
 
 // three.js and the table only load in the browser, and only on this route.
 const Table = dynamic(() => import("@/components/play/table/Table"), { ssr: false });
 
-/** A ticket for the bridge: the room of a real table is its lobby code. */
-const ticket = (code: string) => api<{ ticket: string; expiresAt: string }>(`/api/play/lobbies/${encodeURIComponent(code)}/ticket`, { method: "POST" });
+/** A ticket for the bridge, with the bridge's current address: the room of a real table is its lobby code. */
+const ticket = (code: string) => api<TicketAnswer>(`/api/play/lobbies/${encodeURIComponent(code)}/ticket`, { method: "POST" });
 
 function TableRoute() {
   const { room } = useParams<{ room: string }>();
@@ -39,7 +40,8 @@ function TableRoute() {
     const mine = looks ? resolvedUrls(looks, null) : null;
     const made = adapterFor(address, { youLook: mine && (mine.sleeve || mine.playmat) ? mine : undefined, ticket });
     if (typeof made === "string") throw new Error(made);
-    return made;
+    // The practice table answers the social channel (talk, pointers, rematch) itself: the mock engine knows nothing of it.
+    return address.mock ? withMockSocial(made) : made;
   }, [address]);
   const lookPanel = useCallback((close: () => void) => <TableLookPanel mock={address.mock} inGame onClose={close} />, [address.mock]);
 

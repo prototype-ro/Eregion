@@ -48,11 +48,12 @@ public class ExploreController {
 	private final io.eregion.analysis.AnalysisService analysis;
 	/** Who hears about each report. Blank leaves reports in the deck_reports table only. */
 	private final String moderationEmail;
-	private final String publicUrl;
+	/** Where links in emails point: follows the site's tunnel address when it has one. */
+	private final io.eregion.config.PublicSite site;
 	private final io.eregion.deck.BackdropRepository backdrops;
 
 	public ExploreController(ExploreRepository explore, DeckRepository decks, RateLimits limits, Mailer mail, io.eregion.analysis.AnalysisService analysis,
-			@Value("${eregion.moderation.email:}") String moderationEmail, @Value("${eregion.public-url:http://localhost:3000}") String publicUrl,
+			@Value("${eregion.moderation.email:}") String moderationEmail, io.eregion.config.PublicSite site,
 			io.eregion.deck.BackdropRepository backdrops) {
 		this.explore = explore;
 		this.decks = decks;
@@ -60,7 +61,7 @@ public class ExploreController {
 		this.mail = mail;
 		this.analysis = analysis;
 		this.moderationEmail = moderationEmail;
-		this.publicUrl = publicUrl;
+		this.site = site;
 		this.backdrops = backdrops;
 	}
 
@@ -99,8 +100,8 @@ public class ExploreController {
 		}
 		// A report nobody reads protects nobody: whoever runs the site hears about it straight away.
 		if (!moderationEmail.isBlank()) {
-			mail.send(moderationEmail, "A deck was reported", "A player reported this deck:\n" + publicUrl + "/explore/" + deckId
-					+ "\n\nTheir reason:\n" + reason + "\n\nTake it off Explore or dismiss the report on " + publicUrl + "/admin (signed in with an account listed in EREGION_ADMIN_EMAILS).");
+			mail.send(moderationEmail, "A deck was reported", "A player reported this deck:\n" + site.url() + "/explore/" + deckId
+					+ "\n\nTheir reason:\n" + reason + "\n\nTake it off Explore or dismiss the report on " + site.url() + "/admin (signed in with an account listed in EREGION_ADMIN_EMAILS).");
 		}
 	}
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clearAllDrafts, clearDraft, loadDraft, saveDraft } from "./draft.ts";
+import { clearAllDrafts, clearDraft, loadDraft, newestDraft, saveDraft } from "./draft.ts";
 import type { DeckCardLine } from "./types";
 
 class FakeStore {
@@ -77,4 +77,15 @@ test("storage that throws or is missing never breaks anything", () => {
   assert.doesNotThrow(() => clearAllDrafts(broken));
   assert.doesNotThrow(() => saveDraft("d", 1, "s", lines, null));
   assert.equal(loadDraft("d", 1, "s", null), null);
+});
+
+test("the newer of this device's draft and the server's is offered", () => {
+  const older = { lines, savedAt: 1, baseVersion: 1 };
+  const newer = { lines, savedAt: 2, baseVersion: 3 };
+
+  assert.equal(newestDraft(older, newer), newer);
+  assert.equal(newestDraft(newer, older), newer);
+  assert.equal(newestDraft(null, older), older);
+  assert.equal(newestDraft(older, null), older);
+  assert.equal(newestDraft(null, null), null);
 });

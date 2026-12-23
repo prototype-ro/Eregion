@@ -1,9 +1,7 @@
 /*
- * Priority flow helpers: which step a game is in, which steps the player wants to stop at, and when the table can pass
- * priority by itself instead of asking for a click. Pure, so the rules can be tested without a browser.
+ * Priority helpers: which step a game is in, and what a player can really do right now. When a player is asked is the
+ * bridge's decision (docs/play/protocol.md); nothing here passes for them. Pure, so it can be tested without a browser.
  */
-
-import type { Prompt } from "./protocol.ts";
 
 export type StepKey =
   | "untap"
@@ -19,27 +17,6 @@ export type StepKey =
   | "main2"
   | "endStep"
   | "cleanup";
-
-/** The steps drawn in the top bar, in game order. */
-export const STEP_STRIP: readonly StepKey[] = [
-  "untap",
-  "upkeep",
-  "draw",
-  "main1",
-  "beginCombat",
-  "declareAttackers",
-  "declareBlockers",
-  "combatDamage",
-  "main2",
-  "endStep",
-  "cleanup",
-];
-
-/** The steps a player can choose to always stop at. */
-export const STOP_STEPS: readonly StepKey[] = ["upkeep", "draw", "main1", "beginCombat", "declareAttackers", "declareBlockers", "main2", "endStep"];
-
-export const AUTO_PASS_KEY = "eregion.play.autoPass";
-export const STOPS_KEY = "eregion.play.stops";
 
 const ALIASES: Record<string, StepKey> = {
   untap: "untap",
@@ -82,32 +59,15 @@ export function stepKey(step: string | null | undefined, phase?: string | null):
   return ALIASES[plain] ?? null;
 }
 
-/** Auto pass is on unless the device saved it as off. */
-export function loadAutoPass(saved: string | null): boolean {
-  return saved !== "off";
+/** True while the game is in combat, whatever the step is called. */
+export function inCombat(state: { phase?: string | null; step?: string | null } | null | undefined): boolean {
+  if (!state) return false;
+  if (state.phase === "combat") return true;
+  const step = stepKey(state.step ?? null, state.phase ?? null);
+  return step === "beginCombat" || step === "declareAttackers" || step === "declareBlockers" || step === "firstStrikeDamage" || step === "combatDamage" || step === "endCombat";
 }
 
-export function storeAutoPass(on: boolean): string {
-  return on ? "on" : "off";
-}
-
-/** Saved stops are filtered to real steps; anything unreadable falls back to none. */
-export function loadStops(saved: string | null): StepKey[] {
-  if (!saved) return [];
-  try {
-    const parsed: unknown = JSON.parse(saved);
-    if (!Array.isArray(parsed)) return [];
-    return STOP_STEPS.filter((key) => parsed.includes(key));
-  } catch {
-    return [];
-  }
-}
-
-export function storeStops(stops: readonly StepKey[]): string {
-  return JSON.stringify(STOP_STEPS.filter((key) => stops.includes(key)));
-}
-
-/** A permanent whose only action is adding mana should not stop auto pass by itself. */
+/** A permanent whose only action is adding mana is not something to do by itself. */
 export interface PlayableCandidate {
   object: { canAct: boolean; typeLine: string; rulesText: string };
   zone: string;
@@ -121,7 +81,30 @@ export function isManaOnly(object: { typeLine: string; rulesText: string }, zone
     .filter(Boolean);
   const abilities = lines.filter((line) => line.includes(":"));
   if (abilities.length === 0) return /Land/i.test(object.typeLine);
-  return abilities.every((line) => /:\s*add\b/i.test(line));
+  return abilities.every((line) => /:\s*add\b/i.test(line) && freeManaCost(line));
+}
+
+/**
+ * True when a mana ability's cost is only tapping/untapping and mana. A mana ability that sacrifices, discards,
+ * exiles, pays life or removes counters (Ashnod's Altar, Treasure, Food Chain) is a real play in response
+ * (CR 605.3a: death triggers, saving a creature from exile), so it never counts as "nothing to respond with".
+ */
+function freeManaCost(line: string): boolean {
+  const cost = line.slice(0, line.indexOf(":"));
+  return /^(\s|,|\{[^}]*\})*$/.test(cost);
+}
+
+/**
+ * True when every way to use this permanent right now is a free mana ability, by the engine's own list of its
+ * abilities when it sent one (labels may be cut short, after the cost), else by its rules text. A plain click on such
+ * a permanent with no payment open would only float mana that empties at the end of the step, so the table does not
+ * do it; the card's menu still offers the ability.
+ */
+export function onlyFreeMana(object: { typeLine: string; rulesText: string; actions?: { label: string }[] }, zone: string): boolean {
+  if (zone !== "battlefield") return false;
+  const actions = object.actions ?? [];
+  if (actions.length > 0) return actions.every((action) => /:\s*add\b/i.test(action.label) && freeManaCost(action.label));
+  return isManaOnly(object, zone);
 }
 
 /** How many things the player can really do right now: playable cards and abilities, not just untapped mana sources. */
@@ -133,27 +116,14 @@ export function playableCount(placed: Iterable<PlayableCandidate>): number {
   return count;
 }
 
-export interface AutoPassInput {
-  prompt: Prompt | null;
-  /** How many real actions the player has right now (see playableCount). */
-  playable: number;
-  step: StepKey | null;
-  stops: readonly StepKey[];
-  enabled: boolean;
-  /**
-   * The opponent's turn with an empty stack: only instant-speed responses could happen here, so an empty step is
-   * skipped even when the player is holding one. The end step still stops when there is something to cast.
-   */
-  opponentQuiet?: boolean;
-}
-
-/**
- * True when the table can pass priority without asking. A priority question with nothing to play is skipped, never on
- * a stop, and any other kind of question always goes to the player.
- */
-export function shouldAutoPass({ prompt, playable, step, stops, enabled, opponentQuiet = false }: AutoPassInput): boolean {
-  if (!enabled || !prompt || prompt.kind !== "priority") return false;
-  if (step && stops.includes(step)) return false;
-  if (playable > 0 && !(opponentQuiet && step !== "endStep")) return false;
-  return true;
+/** The same count, split: cards that can be played from hand or the command zone, and abilities of permanents in play. */
+export function playableSplit(placed: Iterable<PlayableCandidate>): { cards: number; abilities: number } {
+  let cards = 0;
+  let abilities = 0;
+  for (const item of placed) {
+    if (!item.object.canAct || isManaOnly(item.object, item.zone)) continue;
+    if (item.zone === "battlefield") abilities += 1;
+    else cards += 1;
+  }
+  return { cards, abilities };
 }

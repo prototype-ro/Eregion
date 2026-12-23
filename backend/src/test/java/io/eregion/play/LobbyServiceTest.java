@@ -46,6 +46,7 @@ class LobbyServiceTest extends PostgresTest {
 	static UUID commander;
 	static UUID delver;
 	static UUID sol;
+	static UUID forest;
 	static UUID solPrinting;
 
 	UUID host;
@@ -55,10 +56,11 @@ class LobbyServiceTest extends PostgresTest {
 
 	@BeforeAll
 	static void wire() {
-		service = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), PlayTickets.off());
+		service = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), PlayTickets.off(), new io.eregion.deck.DeckRepository(jdbc, new org.springframework.jdbc.core.JdbcTemplate(dataSource)));
 		decks = new DeckService(new DeckRepository(jdbc, new JdbcTemplate(dataSource)), new UserRepository(jdbc));
 		tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
-		commander = card("Lobby Test Commander", "Creature", "cmm", "17", "https://cards.scryfall.io/normal/front/c/c/commander.jpg", false);
+		commander = card("Lobby Test Commander", "Legendary Creature", "Creature", "cmm", "17", "https://cards.scryfall.io/normal/front/c/c/commander.jpg", false);
+		forest = card("Lobby Test Forest", "Basic Land", "Land", "cmm", "440", "https://cards.scryfall.io/normal/front/f/f/forest.jpg", false);
 		delver = card("Lobby Test Delver", "Creature", "mid", "51", DELVER_FRONT, true);
 		sol = card("Lobby Test Sol Ring", "Artifact", "cmm", "400", "https://cards.scryfall.io/normal/front/s/s/sol.jpg", false);
 		solPrinting = UUID.randomUUID();
@@ -84,13 +86,18 @@ class LobbyServiceTest extends PostgresTest {
 	}
 
 	static UUID card(String name, String type, String set, String number, String normal, boolean backFace) {
+		return card(name, type, type, set, number, normal, backFace);
+	}
+
+	/** typeLine is what the Commander rules read (Legendary, Basic); type is one of the catalogue's primary types. */
+	static UUID card(String name, String typeLine, String type, String set, String number, String normal, boolean backFace) {
 		return jdbc.sql("""
 				INSERT INTO cards (scryfall_id, name, type_line, primary_type, commander_legality, set_code, collector_number,
 				                   image_normal, image_art_crop, has_back_face)
-				VALUES (gen_random_uuid(), :name, :type, :type, 'legal', :set, :number, :normal, replace(:normal, '/normal/', '/art_crop/'), :back)
-				ON CONFLICT (lower(name)) DO UPDATE SET name = EXCLUDED.name RETURNING id
-				""").param("name", name).param("type", type).param("set", set).param("number", number).param("normal", normal)
-				.param("back", backFace).query(UUID.class).single();
+				VALUES (gen_random_uuid(), :name, :typeLine, :type, 'legal', :set, :number, :normal, replace(:normal, '/normal/', '/art_crop/'), :back)
+				ON CONFLICT (lower(name)) DO UPDATE SET name = EXCLUDED.name, type_line = EXCLUDED.type_line RETURNING id
+				""").param("name", name).param("typeLine", typeLine).param("type", type).param("set", set).param("number", number)
+				.param("normal", normal).param("back", backFace).query(UUID.class).single();
 	}
 
 	static UUID art(UUID owner, UUID card, String label) {
@@ -104,11 +111,20 @@ class LobbyServiceTest extends PostgresTest {
 		return new DeckCardInput(card, quantity, board, printing, List.of(), custom, copy);
 	}
 
-	/** A Commander deck: the commander, Sol Ring and two Delvers. */
-	static UUID commanderDeck(UUID owner, DeckCardInput... extra) {
+	/** A legal Commander deck of 100 cards: the commander, Sol Ring, a Delver and 97 Forests. */
+	static UUID commanderDeck(UUID owner) {
+		return commanderDeck(owner, 97);
+	}
+
+	/** The same deck with this many Forests: any number but 97 leaves it over or short of 100 cards. */
+	static UUID commanderDeck(UUID owner, int forests) {
 		List<DeckCardInput> cards = new java.util.ArrayList<>(List.of(entry(commander, 1, "commander", null, null, 1),
-				entry(sol, 1, "main", null, null, 1), entry(delver, 2, "main", null, null, 1)));
-		cards.addAll(List.of(extra));
+				entry(sol, 1, "main", null, null, 1), entry(delver, 1, "main", null, null, 1)));
+		// An entry holds at most 99 copies, so a bigger pile is split over two.
+		cards.add(entry(forest, Math.min(forests, 99), "main", null, null, 1));
+		if (forests > 99) {
+			cards.add(entry(forest, forests - 99, "main", null, null, 2));
+		}
 		return inTx(() -> decks.create(owner, new CreateDeckRequest("Deck of " + owner, "commander", null, cards))).id();
 	}
 
@@ -168,6 +184,24 @@ class LobbyServiceTest extends PostgresTest {
 	}
 
 	@Test
+	void aNewTableIsRelaxedAndOnlyTheHostChangesItsRulesBeforeTheStart() {
+		Lobby lobby = open(host, "commander", 4);
+		assertThat(lobby.ruleLevel()).isEqualTo("relaxed");
+		Lobby strict = inTx(() -> service.create(anna, new CreateLobbyRequest("Strict", "commander", 2, "Strict")));
+		assertThat(strict.ruleLevel()).isEqualTo("strict");
+		assertThat(status(() -> service.create(anna, new CreateLobbyRequest("Bad", "commander", 2, "lawless"))))
+				.isEqualTo(HttpStatus.BAD_REQUEST);
+
+		join(lobby.code(), anna);
+		assertThat(status(() -> inTx(() -> service.rules(lobby.code(), anna, "free")))).isEqualTo(HttpStatus.FORBIDDEN);
+		Lobby free = inTx(() -> service.rules(lobby.code(), host, "free"));
+		assertThat(free.ruleLevel()).isEqualTo("free");
+		assertThat(free.version()).isGreaterThan(lobby.version());
+		assertThat(inTx(() -> service.get(lobby.code(), anna)).ruleLevel()).isEqualTo("free");
+		assertThat(status(() -> inTx(() -> service.rules(lobby.code(), host, "lawless")))).isEqualTo(HttpStatus.BAD_REQUEST);
+	}
+
+	@Test
 	void anyoneSignedInWithTheCodeCanReadButAWrongCodeFindsNothing() {
 		Lobby lobby = open(host, "freeform", 2);
 
@@ -222,13 +256,67 @@ class LobbyServiceTest extends PostgresTest {
 	}
 
 	@Test
-	void aCommanderTableRefusesADeckWithoutACommander() {
+	void aLegalDeckIsPlayableAndASeatWithoutADeckSaysNothing() {
+		String code = open(host, "commander", 4).code();
+
+		LobbySeat empty = inTx(() -> service.get(code, host)).seats().get(0);
+		assertThat(empty.deckPlayable()).isNull();
+		assertThat(empty.deckProblems()).isEmpty();
+		LobbySeat seated = seat(code, host, commanderDeck(host), null).seats().get(0);
+		assertThat(seated.deckPlayable()).isTrue();
+		assertThat(seated.deckProblems()).isEmpty();
+	}
+
+	@Test
+	void aCommanderTableSeatsADeckOfTheWrongSizeButSaysWhyAndRefusesReady() {
+		String code = open(host, "commander", 4).code();
+		UUID tooBig = commanderDeck(host, 126);
+
+		LobbySeat seated = seat(code, host, tooBig, null).seats().get(0);
+		assertThat(seated.deckId()).as("it may be chosen").isEqualTo(tooBig);
+		assertThat(seated.deckPlayable()).isFalse();
+		assertThat(seated.deckProblems()).containsExactly(new PlayDtos.DeckProblem("size", 129, 100, List.of()));
+		assertThat(inTx(() -> service.get(code, anna)).seats().get(0).deckProblems()).as("everyone at the table sees it").hasSize(1);
+		ApiException refusal = catchThrowableOfType(ApiException.class, () -> seat(code, host, null, true));
+		assertThat(refusal.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(refusal).hasMessage("This deck is not legal in Commander: 29 cards over 100");
+		assertThat(seat(open(host, "freeform", 2).code(), host, tooBig, true).seats().get(0))
+				.as("freeform takes it").extracting(LobbySeat::ready, LobbySeat::deckPlayable).containsExactly(true, true);
+	}
+
+	@Test
+	void aCommanderTableSaysADeckHasNoCommander() {
 		String code = open(host, "commander", 4).code();
 		UUID noCommander = inTx(() -> decks.create(host, new CreateDeckRequest("No commander", "commander", null,
-				List.of(entry(sol, 1, "main", null, null, 1))))).id();
+				List.of(entry(sol, 1, "main", null, null, 1), entry(forest, 99, "main", null, null, 1))))).id();
 
-		assertThatThrownBy(() -> seat(code, host, noCommander, null)).isInstanceOf(ApiException.class).hasMessageContaining("no commander");
+		LobbySeat seated = seat(code, host, noCommander, null).seats().get(0);
+		assertThat(seated.deckProblems()).extracting(PlayDtos.DeckProblem::code).containsExactly("no_commander");
+		assertThatThrownBy(() -> seat(code, host, null, true)).isInstanceOf(ApiException.class).hasMessageContaining("No commander");
 		assertThat(seat(open(host, "freeform", 2).code(), host, noCommander, true).seats().get(0).ready()).as("freeform takes it").isTrue();
+	}
+
+	@Test
+	void aDeckThatBecameIllegalAfterReadyStopsTheStartAndFixingItShowsWithoutASeatChange() {
+		String code = open(host, "commander", 4).code();
+		join(code, anna);
+		seat(code, host, commanderDeck(host), true);
+		UUID annas = commanderDeck(anna);
+		seat(code, anna, annas, true);
+		List<DeckCardInput> legal = List.of(entry(commander, 1, "commander", null, null, 1), entry(forest, 99, "main", null, null, 1));
+		List<DeckCardInput> short2 = List.of(entry(commander, 1, "commander", null, null, 1), entry(forest, 97, "main", null, null, 1));
+
+		inTx(() -> decks.saveVersion(annas, anna, new SaveVersionRequest(null, short2, 1, null)));
+		LobbySeat annasSeat = inTx(() -> service.get(code, host)).seats().get(1);
+		assertThat(annasSeat.ready()).isTrue();
+		assertThat(annasSeat.deckProblems()).containsExactly(new PlayDtos.DeckProblem("size", 98, 100, List.of()));
+		ApiException refusal = catchThrowableOfType(ApiException.class, () -> start(code, host));
+		assertThat(refusal.status()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(refusal).hasMessage("Anna's deck is not legal in Commander: 2 cards short of 100");
+
+		inTx(() -> decks.saveVersion(annas, anna, new SaveVersionRequest(null, legal, 2, null)));
+		assertThat(inTx(() -> service.get(code, host)).seats().get(1).deckPlayable()).isTrue();
+		assertThat(start(code, host).status()).isEqualTo("started");
 	}
 
 	@Test
@@ -287,7 +375,8 @@ class LobbyServiceTest extends PostgresTest {
 
 	@Test
 	void theExportIsTheDeckAsStartedWithRealPrintingsAndPerCopyArt() {
-		String code = open(host, "commander", 4).code();
+		// Freeform: Anna's small deck with three Delvers is no legal Commander deck, and the export is the same either way.
+		String code = open(host, "freeform", 4).code();
 		join(code, anna);
 		seat(code, host, commanderDeck(host), true);
 		UUID khamul = art(anna, delver, "Khamul");
@@ -307,9 +396,14 @@ class LobbyServiceTest extends PostgresTest {
 		// Edits after the start do not reach the game.
 		inTx(() -> decks.saveVersion(annas, anna, new SaveVersionRequest(null, List.of(entry(commander, 1, "commander", null, null, 1)), 1, null)));
 
-		List<DeckExport> exports = inTx(() -> service.decks(code, host));
-		assertThat(exports).extracting(DeckExport::seat).containsExactly(0, 1);
-		DeckExport annasExport = exports.get(1);
+		// A player gets their own deck and never a tablemate's; only the bridge reads every seat.
+		assertThat(inTx(() -> service.decks(code, host))).extracting(DeckExport::seat).containsExactly(0);
+		assertThat(inTx(() -> service.decks(code, host)).toString()).doesNotContain("Anna's").doesNotContain(khamul.toString()).doesNotContain(crown.toString());
+		assertThat(inTx(() -> service.bridgeLobby(code)).decks()).extracting(DeckExport::seat).containsExactly(0, 1);
+		List<DeckExport> exports = inTx(() -> service.decks(code, anna));
+		assertThat(exports).extracting(DeckExport::seat).containsExactly(1);
+		DeckExport annasExport = exports.get(0);
+		assertThat(annasExport).as("the same export the bridge gets for this seat").isEqualTo(inTx(() -> service.bridgeLobby(code)).decks().get(1));
 		assertThat(annasExport.deckId()).isEqualTo(annas);
 		assertThat(annasExport.deckName()).isEqualTo("Anna's");
 		assertThat(annasExport.cards()).extracting(card -> card.board() + " " + card.name() + " x" + card.quantity() + " " + card.setCode() + "/" + card.collectorNumber())
@@ -359,7 +453,8 @@ class LobbyServiceTest extends PostgresTest {
 		start(code, host);
 
 		inTx(() -> service.leave(code, anna));
-		assertThat(inTx(() -> service.decks(code, host))).extracting(DeckExport::seat).containsExactly(0);
+		assertThat(inTx(() -> service.bridgeLobby(code)).decks()).extracting(DeckExport::seat).containsExactly(0);
+		assertThat(status(() -> inTx(() -> service.decks(code, anna)))).as("no longer a player").isEqualTo(HttpStatus.FORBIDDEN);
 	}
 
 	@Test
@@ -403,7 +498,7 @@ class LobbyServiceTest extends PostgresTest {
 				return facts;
 			}
 		};
-		LobbyService racingService = new LobbyService(racing, new LookRepository(jdbc), PlayTickets.off());
+		LobbyService racingService = new LobbyService(racing, new LookRepository(jdbc), PlayTickets.off(), new io.eregion.deck.DeckRepository(jdbc, new org.springframework.jdbc.core.JdbcTemplate(dataSource)));
 		String code = open(host, "commander", 4).code();
 		join(code, anna);
 		seat(code, host, commanderDeck(host), true);
@@ -417,7 +512,7 @@ class LobbyServiceTest extends PostgresTest {
 		UUID pinned = jdbc.sql("SELECT s.deck_version_id FROM play_seats s JOIN play_lobbies l ON l.id = s.lobby_id WHERE l.code = :code AND s.user_id = :u")
 				.param("code", code).param("u", anna).query(UUID.class).single();
 		assertThat(pinned).isEqualTo(checked.get());
-		assertThat(inTx(() -> service.decks(code, anna)).get(1).cards()).extracting(ExportCard::board).contains("commander");
+		assertThat(inTx(() -> service.decks(code, anna)).get(0).cards()).extracting(ExportCard::board).contains("commander");
 	}
 
 	static UUID latestVersion(UUID deckId) {

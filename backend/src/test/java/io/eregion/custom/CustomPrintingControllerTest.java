@@ -80,6 +80,8 @@ class CustomPrintingControllerTest extends PostgresTest {
 	void anAdminIsHeldOnlyToTheSiteLimit() throws Exception {
 		String email = "art-admin-" + UUID.randomUUID() + "@example.com";
 		UUID admin = newUser(email);
+		// Only a confirmed address makes an admin.
+		jdbc.sql("UPDATE users SET email_verified = TRUE WHERE id = :id").param("id", admin).update();
 		Card card = new CardRepository(jdbc).upsert(card("Admin Art Card " + UUID.randomUUID()));
 		fillUp(admin, card.id());
 

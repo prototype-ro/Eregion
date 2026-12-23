@@ -33,8 +33,43 @@ public final class Texts {
         }
         String s = html.replaceAll("(?i)<br\\s*/?>", "\n");
         s = TAG.matcher(s).replaceAll("");
-        return s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-                .replace("&quot;", "\"").replace("&#39;", "'").trim();
+        return entities(entities(s)).trim();      // twice: XMage escapes some texts twice ("&amp;mdash;")
+    }
+
+    private static final Pattern ENTITY = Pattern.compile("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,10});");
+    private static final Map<String, String> NAMED = Map.ofEntries(
+            Map.entry("nbsp", " "), Map.entry("lt", "<"), Map.entry("gt", ">"), Map.entry("amp", "&"),
+            Map.entry("quot", "\""), Map.entry("apos", "'"), Map.entry("mdash", "\u2014"), Map.entry("ndash", "\u2013"),
+            Map.entry("bull", "\u2022"), Map.entry("middot", "\u00b7"), Map.entry("hellip", "\u2026"),
+            Map.entry("lsquo", "\u2018"), Map.entry("rsquo", "\u2019"), Map.entry("ldquo", "\u201c"), Map.entry("rdquo", "\u201d"),
+            Map.entry("minus", "\u2212"), Map.entry("times", "\u00d7"), Map.entry("copy", "\u00a9"), Map.entry("reg", "\u00ae"),
+            Map.entry("trade", "\u2122"), Map.entry("frac12", "\u00bd"), Map.entry("infin", "\u221e"));
+
+    /** HTML character references as the characters they stand for ("&amp;mdash;" is a dash, "&amp;#39;" an apostrophe). */
+    public static String entities(String text) {
+        if (text == null || text.indexOf('&') < 0) {
+            return text == null ? "" : text;
+        }
+        Matcher m = ENTITY.matcher(text);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            String e = m.group(1);
+            String r = null;
+            try {
+                if (e.startsWith("#x") || e.startsWith("#X")) {
+                    r = new String(Character.toChars(Integer.parseInt(e.substring(2), 16)));
+                } else if (e.startsWith("#")) {
+                    r = new String(Character.toChars(Integer.parseInt(e.substring(1))));
+                } else {
+                    r = NAMED.get(e);
+                }
+            } catch (IllegalArgumentException x) {
+                r = null;
+            }
+            m.appendReplacement(out, Matcher.quoteReplacement(r == null ? m.group() : r));
+        }
+        m.appendTail(out);
+        return out.toString();
     }
 
     /** First object id that XMage embedded in a message ({@code <font object_id='...'>}), or null. */
@@ -115,6 +150,17 @@ public final class Texts {
      * spaces made one, no spaces at line ends, and a space between a cost and the name that
      * follows it ("Pay {1}Sol Ring" becomes "Pay {1} Sol Ring").
      */
+    /**
+     * Rules text as printed: XMage writes the object's own name as "{this}" ("{this} deals 2 damage to any target").
+     * Unknown or secret names read "this card".
+     */
+    public static String withThis(String text, String name) {
+        if (text == null || !text.contains("{this}")) {
+            return text;
+        }
+        return text.replace("{this}", name == null || name.isBlank() ? "this card" : name);
+    }
+
     public static String clean(String plainText) {
         if (plainText == null) {
             return "";
@@ -215,5 +261,87 @@ public final class Texts {
         }
         m.appendTail(out);
         return out.toString();
+    }
+
+    private static final Pattern FIRST_TURN = Pattern.compile("^(.+?) chooses that (.+?) takes? the first turn");
+
+    /**
+     * From "Ana chooses that they take the first turn" or "Ana chooses that Bo takes the first turn": {chooser, starter},
+     * the starter being "they" when the chooser starts. Null for any other line.
+     */
+    public static String[] firstTurn(String plainLine) {
+        Matcher m = FIRST_TURN.matcher(plainLine == null ? "" : plainLine.trim());
+        return m.find() ? new String[]{m.group(1).trim(), m.group(2).trim()} : null;
+    }
+
+    private static final Pattern DAY_NIGHT = Pattern.compile("It has become (day|night)", Pattern.CASE_INSENSITIVE);
+
+    /** "day" or "night" when a game log line says it has become so (XMage's words), else null. */
+    public static String dayNight(String plainLine) {
+        if (plainLine == null) {
+            return null;
+        }
+        Matcher m = DAY_NIGHT.matcher(plainLine);
+        return m.find() ? m.group(1).toLowerCase(java.util.Locale.ROOT) : null;
+    }
+
+    private static final Pattern MANA_COLOR = Pattern.compile("mana colou?r|colou?r of mana", Pattern.CASE_INSENSITIVE);
+
+    /** XMage's colour choice of a mana ability: "Pick a mana color", "Select a color of mana to add 1 of it ...". */
+    public static boolean isManaColorChoice(String plainText) {
+        return plainText != null && MANA_COLOR.matcher(plainText).find();
+    }
+
+    /** XMage's pick of the card for an opening-hand action (Leylines, Gemstone Caverns, Chancellor reveals). */
+    public static boolean isOpeningHandPick(String plainText) {
+        return plainText != null && plainText.startsWith("Select a card for opening hand action");
+    }
+
+    private static final Pattern OPENING_HAND_CARD = Pattern.compile("^Put (.+?) on the battlefield\\?$");
+
+    /** The card named by the pregame question "Put Leyline of Sanctity on the battlefield?", or null. */
+    public static String openingHandCard(String plainText) {
+        if (plainText == null) {
+            return null;
+        }
+        Matcher m = OPENING_HAND_CARD.matcher(plainText.trim());
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static final Pattern OUT_OF_GAME = Pattern.compile("^(.+?) (?:has lost the game|quits the match|has quit the match)");
+
+    /** The player's name when a game log line says they lost or quit ("Ana has lost the game", "Ana quits the match."). */
+    public static String outOfGame(String plainLine) {
+        Matcher m = OUT_OF_GAME.matcher(plainLine == null ? "" : plainLine.trim());
+        return m.find() ? m.group(1).trim() : null;
+    }
+
+    private static final Pattern PROTECTOR = Pattern.compile("^(.+?) (?:has been chosen to protect|remains in protect of) (.+?)\\.?$");
+
+    /** {player, battle} when a game log line names a battle's protector ("Ana has been chosen to protect Invasion of Gobakhan"). */
+    public static String[] battleProtector(String plainLine) {
+        Matcher m = PROTECTOR.matcher(plainLine == null ? "" : plainLine.trim());
+        return m.find() ? new String[]{m.group(1).trim(), m.group(2).trim()} : null;
+    }
+
+    private static final Pattern ROLLBACK_TURNS = Pattern.compile("rollback (\\d+) turns", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * The rollback request as the asked player reads it, from the asking player's name and XMage's message ("Allow
+     * rollback to the start of the current turn?"). XMage's own title, "Request by &lt;name&gt;", names the player
+     * asked, not the one asking.
+     */
+    public static String rollbackRequest(String asker, String plainMessage) {
+        String m = plainMessage == null ? "" : plainMessage;
+        String to;
+        Matcher n = ROLLBACK_TURNS.matcher(m);
+        if (m.contains("previous turn")) {
+            to = "to the start of the previous turn";
+        } else if (n.find()) {
+            to = n.group(1) + " turns";
+        } else {
+            to = "to the start of this turn";
+        }
+        return (asker == null || asker.isBlank() ? "Another player" : asker) + " asks to roll back " + to + ". Allow?";
     }
 }

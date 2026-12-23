@@ -14,6 +14,7 @@ import mage.interfaces.MageClient;
 import mage.interfaces.callback.ClientCallback;
 import mage.players.PlayerType;
 import mage.players.net.UserData;
+import mage.players.net.SkipPrioritySteps;
 import mage.players.net.UserGroup;
 import mage.players.net.UserSkipPrioritySteps;
 import mage.remote.Connection;
@@ -66,26 +67,29 @@ public final class XmageSession implements MageClient {
     }
 
     /**
-     * Stops for the table: on your own turn at both main phases; on other players' turns only
-     * when something is on the stack, when you are attacked and can block, and (optionally) at
-     * their end step. XMage always asks when the stack is not empty.
+     * Every stop on: every step in which the rules give priority, on every player's turn
+     * (upkeep, draw, both main phases, beginning of combat, declare attackers, declare blockers,
+     * combat damage, end of combat, end step). The engine then asks the seat every time it
+     * holds priority. Used while the seat has Hold on (see {@link Flow}); without it the seat
+     * has {@link #hiddenStops()}. Untap and cleanup have no priority and stay that way.
+     *
+     * XMage's HumanPlayer.priority passes for the player, without asking, when the stack is
+     * empty and the step's flag here is false (checkPassStep); steps without a flag (declare
+     * attackers, declare blockers, combat damage) always ask. The long passes (until the stack
+     * is empty, end of turn, my next turn) are decided before these flags are read, so they
+     * work the same with every stop on.
      */
-    public static UserSkipPrioritySteps tableStops(boolean stopAtOpponentEndStep) {
+    public static UserSkipPrioritySteps tableStops() {
         UserSkipPrioritySteps s = new UserSkipPrioritySteps();
-        s.getYourTurn().setUpkeep(false);
-        s.getYourTurn().setDraw(false);
-        s.getYourTurn().setMain1(true);
-        s.getYourTurn().setBeforeCombat(false);
-        s.getYourTurn().setEndOfCombat(false);
-        s.getYourTurn().setMain2(true);
-        s.getYourTurn().setEndOfTurn(false);
-        s.getOpponentTurn().setUpkeep(false);
-        s.getOpponentTurn().setDraw(false);
-        s.getOpponentTurn().setMain1(false);
-        s.getOpponentTurn().setBeforeCombat(false);
-        s.getOpponentTurn().setEndOfCombat(false);
-        s.getOpponentTurn().setMain2(false);
-        s.getOpponentTurn().setEndOfTurn(stopAtOpponentEndStep);
+        for (SkipPrioritySteps turn : List.of(s.getYourTurn(), s.getOpponentTurn())) {
+            turn.setUpkeep(true);
+            turn.setDraw(true);
+            turn.setMain1(true);
+            turn.setBeforeCombat(true);
+            turn.setEndOfCombat(true);
+            turn.setMain2(true);
+            turn.setEndOfTurn(true);
+        }
         s.setStopOnDeclareAttackersDuringSkipActions(true);
         s.setStopOnDeclareBlockersWithAnyPermanents(true);
         s.setStopOnDeclareBlockersWithZeroPermanents(false);
@@ -95,13 +99,61 @@ public final class XmageSession implements MageClient {
         return s;
     }
 
+    /**
+     * Hidden steps, the stops of a seat without Hold: with an empty stack the engine asks only in the seat's own two
+     * main phases, and passes for it without asking in upkeep, draw, beginning of combat, end of combat and the end
+     * step of its own turn, and in all of those and both main phases of another player's turn. The steps still
+     * happen, so their triggers go on the stack, and with anything on the stack the engine always asks (the room then
+     * passes for a seat that cannot respond, see {@link Flow}).
+     *
+     * The other switches stay as in {@link #tableStops()}: the engine asks for attackers and for blockers of a seat
+     * that has creatures also during a long pass, and the older long passes end at the main phase or end step they
+     * name.
+     */
+    public static UserSkipPrioritySteps hiddenStops() {
+        UserSkipPrioritySteps s = tableStops();
+        for (SkipPrioritySteps turn : List.of(s.getYourTurn(), s.getOpponentTurn())) {
+            turn.setUpkeep(false);
+            turn.setDraw(false);
+            turn.setBeforeCombat(false);
+            turn.setEndOfCombat(false);
+            turn.setEndOfTurn(false);
+        }
+        s.getOpponentTurn().setMain1(false);
+        s.getOpponentTurn().setMain2(false);
+        return s;
+    }
+
     public boolean connect(String host, int port, UserSkipPrioritySteps stops) {
         Connection c = new Connection();
         c.setUsername(userName);
         c.setHost(host);
         c.setPort(port);
         c.setProxyType(Connection.ProxyType.NONE);
-        c.setUserData(new UserData(
+        c.setUserData(userData(stops));
+        boolean ok = session.connectStart(c);
+        if (ok) {
+            roomId = session.getMainRoomId();
+        }
+        return ok;
+    }
+
+    /**
+     * Changes the seat's stops while it is connected, a game in progress included: the server updates the user's data
+     * in place (Session.setUserData: UserData.update) and the game's player holds that same object
+     * (TableController: player.setUserData(user.getUserData())), so HumanPlayer.priority reads the new stops at the
+     * seat's next priority. False when the server could not be reached.
+     */
+    public boolean stops(UserSkipPrioritySteps stops) {
+        try {
+            return session.updatePreferencesForServer(userData(stops));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static UserData userData(UserSkipPrioritySteps stops) {
+        return new UserData(
                 UserGroup.PLAYER,
                 0,      // avatar
                 false,  // allow others to ask to see the hand
@@ -111,18 +163,13 @@ public final class XmageSession implements MageClient {
                 false,  // ask order of cards going to the graveyard
                 true,   // mana pool automatic
                 true,   // mana pool automatic, restricted mana too
-                false,  // pass priority after cast
-                false,  // pass priority after activation
+                Room.SMART_PASS,    // pass priority after cast: CR 117.3c gives it to the caster; as on MTGO and Arena they pass it
+                Room.SMART_PASS,    // pass priority after activation (not mana abilities), unless the player holds priority
                 true,   // auto order triggers
                 1,      // auto target level
                 true,   // same settings for replacement effects
                 false,  // use first mana ability
-                ""));
-        boolean ok = session.connectStart(c);
-        if (ok) {
-            roomId = session.getMainRoomId();
-        }
-        return ok;
+                "");
     }
 
     public void disconnect() {
@@ -168,6 +215,14 @@ public final class XmageSession implements MageClient {
 
     /** Creates a table with the given seat types, in seat order. */
     public TableView createTable(String tableName, String gameType, String deckType, List<PlayerType> seats) {
+        return createTable(tableName, gameType, deckType, seats, 0);
+    }
+
+    /**
+     * @param freeMulligans mulligans that do not count toward the cards put on the bottom (XMage's London mulligan
+     *                      keeps the hand size for that many mulligans per player)
+     */
+    public TableView createTable(String tableName, String gameType, String deckType, List<PlayerType> seats, int freeMulligans) {
         MatchOptions o = new MatchOptions(tableName, gameType, seats.size() > 2);
         o.getPlayerTypes().addAll(seats);
         o.setDeckType(deckType);
@@ -175,7 +230,7 @@ public final class XmageSession implements MageClient {
         o.setAttackOption(MultiplayerAttackOption.MULTIPLE);
         o.setRange(RangeOfInfluence.ALL);
         o.setWinsNeeded(1);
-        o.setFreeMulligans(0);
+        o.setFreeMulligans(freeMulligans);
         o.setMatchTimeLimit(MatchTimeLimit.NONE);
         o.setMatchBufferTime(MatchBufferTime.NONE);
         o.setMullgianType(MulliganType.GAME_DEFAULT);
@@ -236,7 +291,6 @@ public final class XmageSession implements MageClient {
     public boolean removeTable(UUID tableId) {
         return session.removeTable(roomId, tableId);
     }
-
     // ---- answers ----
 
     public boolean sendBoolean(UUID gameId, boolean v) {

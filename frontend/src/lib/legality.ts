@@ -29,6 +29,20 @@ const CHOOSE_BACKGROUND = /choose a background/i;
 const DOCTORS_COMPANION = /doctor's companion/i;
 
 /** How many copies of a card a deck may hold: one, unless it is a basic land or its text says otherwise. */
+/**
+ * Cards that only exist in a game, made by melding two others (CR 712.4). The card database lists them as legal, but
+ * no deck may hold them and the rules engine refuses a deck that does. The same list is in DeckLegality.java.
+ */
+export const MELD_RESULTS: ReadonlySet<string> = new Set([
+  "Brisela, Voice of Nightmares",
+  "Chittering Host",
+  "Hanweir, the Writhing Township",
+  "Mishra, Lost to Phyrexia",
+  "Ragnarok, Divine Deliverance",
+  "Titania, Gaea Incarnate",
+  "Urza, Planeswalker",
+]);
+
 export function copyLimit(line: DeckCardLine): number {
   if (line.typeLine.includes("Basic") || ANY_NUMBER.test(line.oracleText)) return UNLIMITED;
   const upTo = UP_TO.exec(line.oracleText);
@@ -124,6 +138,8 @@ export function checkLegality(lines: DeckCardLine[]): Legality {
   if (banned.length > 0) issues.push(`Banned in Commander: ${list(banned)}.`);
   const notLegal = names(counted.filter((line) => line.commanderLegality === "not_legal"));
   if (notLegal.length > 0) issues.push(`Not legal in Commander: ${list(notLegal)}.`);
+  const notDeckCards = names(counted.filter((line) => MELD_RESULTS.has(line.name)));
+  if (notDeckCards.length > 0) issues.push(`Made in the game by melding, not a deck card: ${list(notDeckCards)}. The game will not start with it.`);
 
   return { legal: issues.length === 0, issues };
 }

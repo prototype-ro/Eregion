@@ -190,6 +190,8 @@ public final class IntegrationCheck {
                     say(name, "over " + raw);
                 }
                 case "presence" -> PRESENCE.incrementAndGet();
+                // Protocol messages this check does not look into (qa/protocol-check.mjs checks their shape).
+                case "spectators", "flow", "beat", "nudged", "manual", "chat", "chatRefused", "rematch" -> { }
                 default -> fail("unknown message type " + t);
             }
         }

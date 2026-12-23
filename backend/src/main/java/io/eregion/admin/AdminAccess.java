@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 import io.eregion.auth.UserRepository;
 import io.eregion.common.ApiException;
 
-/** Who may moderate: the accounts whose email is listed in EREGION_ADMIN_EMAILS. Nobody, when it is blank. */
+/** Who may moderate: the accounts whose confirmed email is listed in EREGION_ADMIN_EMAILS. Nobody, when it is blank. */
 @Component
 public class AdminAccess {
 
@@ -25,8 +25,13 @@ public class AdminAccess {
 				.collect(Collectors.toUnmodifiableSet());
 	}
 
+	/**
+	 * The address must also be confirmed: signing up needs no proof of the address, so a listed address without an
+	 * account yet could otherwise be taken by anyone.
+	 */
 	public boolean isAdmin(UUID userId) {
-		return !emails.isEmpty() && users.findById(userId).map(user -> emails.contains(user.email().toLowerCase(Locale.ROOT))).orElse(false);
+		return !emails.isEmpty() && users.findById(userId)
+				.map(user -> user.emailVerified() && emails.contains(user.email().toLowerCase(Locale.ROOT))).orElse(false);
 	}
 
 	/** Anyone else gets a plain not-found, so the admin routes do not announce themselves. */

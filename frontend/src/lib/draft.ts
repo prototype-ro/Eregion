@@ -8,6 +8,20 @@ export interface Draft {
   savedAt: number;
 }
 
+/** A draft offered back to the person: from this device, or from the server, which also keeps the version it started from. */
+export interface RecoveredDraft {
+  lines: DeckCardLine[];
+  savedAt: number;
+  /** The version the edits started from. Null when the deck had none yet. */
+  baseVersion: number | null;
+}
+
+/** The newer of the draft on this device and the one on the server. The server's wins a tie. */
+export function newestDraft(local: RecoveredDraft | null, server: RecoveredDraft | null): RecoveredDraft | null {
+  if (!local || !server) return local ?? server;
+  return local.savedAt > server.savedAt ? local : server;
+}
+
 const PREFIX = "eregion-draft:";
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;

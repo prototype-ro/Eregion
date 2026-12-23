@@ -70,6 +70,19 @@ class BridgeOnlyFilterTest {
 		assertThat(run(filter, request("POST", "/api/play/bridge/lobbies/AbCd2345/finished", SECRET + "x"))).extracting(Outcome::status, Outcome::passed)
 				.containsExactly(404, false);
 		assertThat(run(filter, request("GET", "/api/play/bridge/lobbies/AbCd2345", ""))).extracting(Outcome::status).isEqualTo(404);
+		assertThat(run(filter, request("POST", "/api/play/bridge/lobbies/AbCd2345/begun", null))).extracting(Outcome::status, Outcome::passed)
+				.containsExactly(404, false);
+	}
+
+	@Test
+	void onlyTheBridgeCanAnnounceItsAddress() throws Exception {
+		assertThat(run(filter, request("PUT", "/api/play/bridge/address", null))).extracting(Outcome::status, Outcome::passed)
+				.containsExactly(404, false);
+		assertThat(run(filter, request("PUT", "/api/play/bridge/address", SECRET + "x"))).extracting(Outcome::status, Outcome::passed)
+				.containsExactly(404, false);
+		Outcome bridge = run(filter, request("PUT", "/api/play/bridge/address", SECRET));
+		assertThat(bridge.passed()).isTrue();
+		assertThat(bridge.as().getAuthorities()).extracting(GrantedAuthority::getAuthority).containsExactly("ROLE_BRIDGE");
 	}
 
 	@Test

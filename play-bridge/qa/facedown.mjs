@@ -19,7 +19,9 @@ function watch(viewer, zone, o) {
   if (!seen[zone].has(key)) seen[zone].set(key, brief);
   if (viewer === "1") {
     const text = JSON.stringify(o);
-    if (o.name !== "" || o.image !== null || o.typeLine !== "" || o.rulesText !== "" || o.power !== null) leaks.push(`${zone}: seat 1 was sent a face-down object that is not blank: ${JSON.stringify(brief)}`);
+    // A face-down permanent or spell is a 2/2 for every viewer (protocol.md "Face down"); a face-down card in exile has none.
+    const ptOk = zone === "exile" ? o.power === null : true;
+    if (o.name !== "" || o.image !== null || o.typeLine !== "" || o.rulesText !== "" || o.manaCost !== "" || !ptOk) leaks.push(`${zone}: seat 1 was sent a face-down object that is not blank: ${JSON.stringify(brief)}`);
     for (const n of SECRET_NAMES) if (text.includes(n) || text.includes(n.replace(/ /g, "_"))) leaks.push(`${zone}: seat 1 was sent "${n}" for a face-down object: ${JSON.stringify(brief)}`);
   }
 }

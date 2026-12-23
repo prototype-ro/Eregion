@@ -1,0 +1,689 @@
+/*
+ * What the table writes beside the cards while the player acts (Actions.tsx) and the opening hands (Mulligan.tsx).
+ * The table's own "Smoke": plain type on the world's deepest shadow, which thins out at its edges. No boxes, no
+ * borders, no rounded shapes. The world's light (--w-accent) marks what can be pressed and what is chosen.
+ */
+
+.pa-smoke {
+  position: absolute;
+  z-index: 24;
+  padding: 14px 18px;
+  /* The shadow has no edge: it thins out to nothing well inside the element's box. */
+  background: radial-gradient(farthest-side, rgba(var(--w-deep), 0.9) 0%, rgba(var(--w-deep), 0.78) 55%, rgba(var(--w-deep), 0) 100%);
+}
+.pa-rise {
+  animation: pa-rise 0.18s ease-out both;
+}
+@keyframes pa-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pa-rise {
+    animation: none;
+  }
+}
+
+.pa-tag {
+  opacity: 0.62;
+}
+.pa-name {
+  padding-top: 2px;
+  font-size: clamp(16px, 2vh, 20px);
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.pa-cost {
+  font-size: 0.8em;
+  vertical-align: 0.05em;
+}
+.pa-rules {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-top: 4px;
+  font-size: clamp(12px, 1.35vh, 14px);
+  line-height: 1.4;
+  opacity: 0.78;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  text-wrap: pretty;
+}
+.pa-answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 22px;
+  padding-top: 6px;
+}
+
+/* ---- The casting spot ---- */
+
+.pa-cast {
+  padding: 30px 46px;
+  margin: -16px -28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.pa-undo {
+  padding: 2px 10px;
+}
+
+/* ---- A choice at its card ---- */
+
+.pa-choice {
+  width: min(340px, calc(100vw - 20px));
+  max-height: 70vh;
+  overflow: auto;
+}
+.pa-options {
+  padding-top: 8px;
+}
+.pa-options > li + li {
+  border-top: 1px solid var(--rule);
+}
+.pa-option {
+  display: flex;
+  width: 100%;
+  min-height: var(--hit);
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--ink);
+  cursor: pointer;
+}
+button.pa-option:hover {
+  color: var(--w-accent);
+}
+.pa-option[data-on] {
+  color: var(--w-accent);
+}
+.pa-option[data-on] .play-opt-key {
+  opacity: 1;
+}
+
+/* Mana colours in an arc over the land: each a symbol on the shadow, its key under it. */
+.pa-arc-words {
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 8px 18px;
+}
+/* Kept clear of the lit sources: the question and Cancel on one line beyond the orbs. */
+.pa-arc-line {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 2px 18px;
+}
+.pa-orb {
+  position: absolute;
+  z-index: 25;
+  display: flex;
+  width: 48px;
+  height: 56px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: radial-gradient(closest-side, rgba(var(--w-deep), 0.95) 60%, rgba(var(--w-deep), 0) 100%);
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+}
+.pa-orb-mana {
+  font-size: 26px;
+  transition: transform 0.12s;
+}
+.pa-orb:hover .pa-orb-mana,
+.pa-orb:focus-visible .pa-orb-mana {
+  transform: scale(1.18);
+}
+.pa-arc-cancel {
+  padding: 2px 12px;
+  transform: translateX(-50%);
+}
+
+/* ---- The spotlight ---- */
+
+.pa-spot-words {
+  z-index: 13;
+  padding: 26px 34px 28px 22px;
+  margin: -10px 0 0 -6px;
+  pointer-events: none;
+  background: radial-gradient(farthest-side at 40% 50%, rgba(var(--w-deep), 0.9) 0%, rgba(var(--w-deep), 0.78) 58%, rgba(var(--w-deep), 0) 100%);
+}
+.pa-spot-words[data-resolved] {
+  opacity: 0.7;
+}
+.pa-targets,
+.pa-below {
+  padding-top: 8px;
+  color: var(--w-accent);
+}
+.pa-below {
+  color: var(--ink);
+  opacity: 0.5;
+}
+.pa-linger {
+  position: absolute;
+  z-index: 12;
+  overflow: hidden;
+  border-radius: 4.5%/3.2%;
+  opacity: 0.78;
+  pointer-events: none;
+  /* --play-pace: the player's speed (lib/play/pace.ts); the table's timer for this is stretched alike. */
+  animation: pa-fade calc(0.4s * var(--play-pace, 1)) ease-in calc(2s * var(--play-pace, 1)) both;
+  box-shadow: 0 1.4vh 3vh rgba(0, 0, 0, 0.6);
+}
+.pa-linger[data-still] {
+  opacity: 1;
+  animation: pa-rise 0.18s ease-out both;
+}
+.pa-linger img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@keyframes pa-fade {
+  to {
+    opacity: 0;
+  }
+}
+
+/* ---- The banner ---- */
+
+.pa-banner {
+  position: absolute;
+  left: 50%;
+  z-index: 23;
+  display: flex;
+  max-width: calc(100% - 20px);
+  align-items: baseline;
+  gap: 14px;
+  padding: 10px 40px 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  background: linear-gradient(to right, rgba(var(--w-deep), 0), rgba(var(--w-deep), 0.92) 18%, rgba(var(--w-deep), 0.92) 82%, rgba(var(--w-deep), 0));
+  transform: translateX(-50%);
+  /* The table sets the real time on the element (how long this banner stays); this is the fallback. */
+  animation: pa-banner calc(2.2s * var(--play-pace, 1)) ease both;
+}
+.pa-banner[data-brief] {
+  animation-duration: calc(1.2s * var(--play-pace, 1));
+  opacity: 0.8;
+}
+.pa-banner::after {
+  position: absolute;
+  right: 18%;
+  bottom: 0;
+  left: 18%;
+  height: 1px;
+  background: var(--w-accent);
+  content: "";
+}
+.pa-banner-name {
+  overflow: hidden;
+  font-size: clamp(16px, 2vh, 21px);
+  text-overflow: ellipsis;
+}
+@keyframes pa-banner {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  10%,
+  80% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---- Taking back ---- */
+
+.pa-takeback {
+  width: min(360px, calc(100vw - 20px));
+  padding-bottom: 16px;
+}
+.pa-count {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  min-width: 2.5em;
+  color: var(--ink);
+  opacity: 0.7;
+}
+.pa-drain {
+  position: absolute;
+  right: 18px;
+  bottom: 8px;
+  left: 18px;
+  height: 1px;
+  background: var(--w-accent);
+  transform-origin: left;
+  animation: pa-drain linear both;
+}
+@keyframes pa-drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* ---- A pile that attacks ---- */
+
+.pa-pile {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 16px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+/* ---- The hand ---- */
+
+.pa-hand-count {
+  position: absolute;
+  z-index: 21;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  pointer-events: none;
+}
+.pa-hand-count[data-over] .play-num {
+  color: var(--w-hot);
+}
+.pa-alert {
+  position: absolute;
+  left: 50%;
+  z-index: 21;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 4px 26px;
+  text-align: center;
+  color: var(--w-hot);
+  pointer-events: none;
+  background: linear-gradient(to right, rgba(var(--w-deep), 0), rgba(var(--w-deep), 0.9) 15%, rgba(var(--w-deep), 0.9) 85%, rgba(var(--w-deep), 0));
+  transform: translateX(-50%);
+}
+
+/* ---- A card carried out of the hand ---- */
+
+.pa-ghost {
+  position: absolute;
+  z-index: 30;
+  pointer-events: none;
+  opacity: 0.86;
+  transform: rotate(-2deg);
+}
+.pa-ghost img {
+  width: 100%;
+  height: 100%;
+  border-radius: 4.5%/3.2%;
+  object-fit: cover;
+  box-shadow: 0 2vh 4vh rgba(0, 0, 0, 0.7);
+}
+.pa-ghost[data-over] img {
+  outline: 2px solid var(--w-accent);
+  outline-offset: 3px;
+}
+.pa-ghost-words {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+/* ---- The instruction line over the field, while targets are chosen ---- */
+
+.pa-instruct {
+  position: absolute;
+  left: 50%;
+  z-index: 21;
+  display: flex;
+  max-width: calc(100% - 20px);
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 34px 8px;
+  pointer-events: none;
+  background: linear-gradient(to right, rgba(var(--w-deep), 0), rgba(var(--w-deep), 0.9) 15%, rgba(var(--w-deep), 0.9) 85%, rgba(var(--w-deep), 0));
+  transform: translateX(-50%);
+}
+.pa-instruct > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==== The opening hands (Mulligan.tsx) ==== */
+
+.pm-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  background: linear-gradient(to bottom, rgba(var(--w-deep), 0) var(--pm-top), rgba(var(--w-deep), 0.5) calc(var(--pm-top) + 80px), rgba(var(--w-deep), 0.62) 70%, rgba(var(--w-deep), 0.94) 100%);
+  animation: pa-rise 0.25s ease-out both;
+  pointer-events: none;
+  --t: 0.42s;
+}
+.pm-screen .pm-card,
+.pm-screen .pm-ask {
+  pointer-events: auto;
+}
+.pm-screen[data-fly] {
+  background: none;
+  pointer-events: none;
+  transition: background 0.4s;
+}
+.pm-others {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 26px;
+  padding: 6px 16px;
+}
+.pm-screen[data-fly] .pm-others {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.pm-others > span {
+  opacity: 0.62;
+}
+.pm-others > span[data-state="kept"] {
+  opacity: 0.9;
+}
+.pm-others > span[data-state="kept"]::before {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 0.7em;
+  vertical-align: 0.15em;
+  background: var(--w-accent);
+  content: "";
+  transform: rotate(45deg);
+}
+.pm-other-name {
+  color: var(--ink);
+  opacity: 1;
+}
+.pm-first {
+  color: var(--w-accent);
+  opacity: 1 !important;
+}
+
+.pm-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  padding: 0;
+  cursor: pointer;
+  transform-origin: 50% 72%;
+  transition:
+    transform var(--t) cubic-bezier(0.2, 0.75, 0.2, 1),
+    opacity calc(var(--t) * 0.6) ease;
+  will-change: transform;
+  -webkit-touch-callout: none;
+}
+.pm-screen[data-fly] .pm-card {
+  --t: 0.62s;
+}
+.pm-card[data-gone] {
+  opacity: 0;
+  pointer-events: none;
+}
+.pm-face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 4.6% / 3.3%;
+  background: #111;
+  filter: brightness(calc(1 - var(--dim, 0)));
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    0 calc(2px + var(--lift) * 18px) calc(10px + var(--lift) * 46px) rgba(0, 0, 0, calc(0.5 + var(--lift) * 0.2));
+  transition:
+    box-shadow var(--t) ease,
+    filter var(--t) ease;
+}
+.pm-face > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.pm-blank {
+  display: flex;
+  height: 100%;
+  align-items: flex-start;
+  padding: 10% 8%;
+  font-size: 13px;
+}
+.pm-card:hover .pm-face,
+.pm-card:focus-visible .pm-face {
+  outline: 1px solid color-mix(in srgb, var(--w-accent) 70%, transparent);
+}
+.pm-card:focus-visible {
+  outline: none !important;
+}
+.pm-card[aria-pressed="true"] .pm-face {
+  outline: 1px solid var(--w-accent);
+}
+/* K1: a square of the world's shadow hanging from the card, lit by a line of the world's light. Never over the art. */
+.pm-tab {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  display: flex;
+  height: 22px;
+  align-items: center;
+  padding: 0 0.9em;
+  white-space: nowrap;
+  color: var(--w-accent);
+  background: rgba(var(--w-deep), 0.94);
+  box-shadow: inset 0 1px 0 var(--w-accent);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.pm-ask {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 16px 18px;
+  text-align: center;
+}
+.pm-title {
+  font-size: clamp(18px, 2.4vh, 24px);
+  font-weight: 300;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.pm-detail {
+  max-width: 560px;
+  padding-top: 4px;
+  font-size: clamp(12px, 1.4vh, 14px);
+  line-height: 1.4;
+  opacity: 0.68;
+  text-wrap: pretty;
+}
+.pm-answers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 34px;
+  padding-top: 8px;
+}
+
+/* The engine is gone: the table darkens under one plain sentence and the way back. */
+.play-lost {
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.78));
+  color: var(--ink);
+}
+
+/* The drawing of the table. When the view changes kind, the new drawing fades in over the old one. */
+.play-canvases {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+.play-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  animation: play-canvas-in 260ms ease-out 180ms both;
+}
+.play-canvas[data-leaving] {
+  z-index: 0;
+  pointer-events: none;
+  animation: none;
+}
+@keyframes play-canvas-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .play-canvas {
+    animation-duration: 1ms;
+  }
+}
+
+/* The stack order beside the player's card waiting on the field: a numeral, nothing around it. */
+.pa-depth {
+  position: absolute;
+  z-index: 24;
+  transform: translate(-100%, 0);
+  font-family: var(--font-mono), monospace;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--w-accent);
+  text-shadow: 0 1px 6px rgb(var(--w-deep));
+  pointer-events: none;
+}
+
+/* A card of the player's waiting on the field: "On the stack" under it, its stack place before it. */
+.pa-waiting {
+  position: absolute;
+  z-index: 24;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--w-accent);
+  text-shadow: 0 1px 6px rgb(var(--w-deep)), 0 0 2px rgb(var(--w-deep));
+  pointer-events: none;
+}
+.pa-waiting[data-over] {
+  transform: translate(0, -100%);
+}
+.pa-waiting b {
+  font-family: var(--font-mono), monospace;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+/* Why a card cannot be chosen now: under it, in plain words. */
+.pa-note {
+  position: absolute;
+  z-index: 30;
+  transform: translate(0, -50%);
+  max-width: min(300px, 46vw);
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink);
+  text-shadow: 0 1px 8px rgb(var(--w-deep)), 0 0 3px rgb(var(--w-deep));
+  pointer-events: none;
+}
+/* Aiming a harmful spell at one's own side: one line and two answers, in a smoke band just above the bottom prompt. */
+.pa-ask-own {
+  position: absolute;
+  z-index: 45;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: 22px;
+  row-gap: 2px;
+  padding: 26px 16px 6px;
+  font-size: 16px;
+  background: linear-gradient(to bottom, rgba(var(--w-deep), 0) 0%, rgba(var(--w-deep), 0.86) 45%, rgba(var(--w-deep), 0.94) 100%);
+}
+.pa-ask-own > span {
+  flex-basis: auto;
+  text-align: center;
+}
+.pa-ask-own[data-narrow="true"] > span {
+  flex-basis: 100%;
+}
+.pa-note[data-side="left"] {
+  transform: translate(-100%, -50%);
+  text-align: right;
+}
+
+/* A long choice (a creature type): the player's own types, then a search over all of them. */
+.pa-long-head {
+  padding-top: 10px;
+  opacity: 0.6;
+}
+.pa-long-search {
+  display: block;
+}
+.pa-search {
+  width: 100%;
+  height: var(--hit);
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 34%, transparent);
+  border-radius: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  background: transparent;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.pa-search::placeholder {
+  color: var(--ink);
+  opacity: 0.32;
+}
+.pa-search:focus {
+  border-bottom-color: var(--w-accent);
+  outline: none;
+}
+.pa-long-all {
+  max-height: min(30vh, 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.pa-long-none {
+  padding: 10px 2px;
+  opacity: 0.55;
+}

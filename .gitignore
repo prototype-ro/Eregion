@@ -13,3 +13,7 @@ frontend/public/dev/
 
 # Merge leftovers
 *.orig
+
+# Engine and QA run leftovers
+mageserver.log
+play-bridge/qa/decks/*.err

@@ -4,7 +4,82 @@
 <meta name="claude:search" content="Screenshots of a card game table for picking a visual direction: first one board under three physical lighting setups and a flat version for comparison, then four earlier levels of visual dress labelled A to D. Dark page, full-width images; tap an image to open it alone and zoom.">
 <style>body{margin:0;background:#0b0b0d;color:#e9e6df;font:16px system-ui,sans-serif;padding-bottom:40px}h1{font-size:20px;margin:18px 14px 2px}h2{margin:26px 14px 6px;font-size:18px}p{margin:0 14px 10px;color:#a9a59c;font-size:14px;line-height:1.4}img{width:100%;display:block}main{max-width:1700px;margin:0 auto}</style></head>
 <body><main>
-<h1>Surface maps: spells light the painted ground</h1><p>Normal, specular and occlusion maps made by Laigter from each painting, plus a glow mask. A spell being cast throws its colour on the ground, frames and cards around it.</p>
+<h1>Leaving play, rebuilt with real fire and smoke footage</h1><p>Real speed, 25 frames a second, pause between loops. Each shown on both worlds. Compare the first one (before) with Pyre.</p>
+<h2>Before: shader-only burn</h2><img src="death-burn-art-wasteland.webp" alt="Before: shader-only burn, wasteland">
+<img src="death-burn-art-drevan.webp" alt="Before: shader-only burn, drevan">
+<h2>Pyre (destroy): travelling burn front, real flame and smoke, embers, scorch</h2><img src="death-pyre-wasteland.webp" alt="Pyre (destroy): travelling burn front, real flame and smoke, embers, scorch, wasteland">
+<img src="death-pyre-drevan.webp" alt="Pyre (destroy): travelling burn front, real flame and smoke, embers, scorch, drevan">
+<h2>Ash (destroy by weakening): drains to grey, breaks into flakes</h2><img src="death-ash-wasteland.webp" alt="Ash (destroy by weakening): drains to grey, breaks into flakes, wasteland">
+<img src="death-ash-drevan.webp" alt="Ash (destroy by weakening): drains to grey, breaks into flakes, drevan">
+<h2>Shatter (sacrifice, artifacts): hit, real shards, dust</h2><img src="death-shatter-wasteland.webp" alt="Shatter (sacrifice, artifacts): hit, real shards, dust, wasteland">
+<img src="death-shatter-drevan.webp" alt="Shatter (sacrifice, artifacts): hit, real shards, dust, drevan">
+<h2>Unmade (exile): drawn upward into light, nothing left</h2><img src="death-unmade-wasteland.webp" alt="Unmade (exile): drawn upward into light, nothing left, wasteland">
+<img src="death-unmade-drevan.webp" alt="Unmade (exile): drawn upward into light, nothing left, drevan">
+<h1 style="margin-top:48px">Effects lab: first pass</h1><p>Slow frame-by-frame loops made from stills (5 to 12 frames each), so real motion is smoother and faster than shown. Smoke, sparks and dust are placeholders. First pass for judging direction, not finish.</p>
+<h2>1. Card weight: heavy slam from hand</h2><p style="margin:10px 0 4px">Drevan</p><img src="fx-slam-drevan.webp" alt="Drevan">
+<p style="margin:10px 0 4px">Wasteland</p><img src="fx-slam-wasteland.webp" alt="Wasteland">
+<h2>2. Travelling damage: three bolt styles</h2><p style="margin:10px 0 4px">A. Thin streak</p><img src="fx-bolt-streak.webp" alt="A. Thin streak">
+<p style="margin:10px 0 4px">B. Arcing ember</p><img src="fx-bolt-ember.webp" alt="B. Arcing ember">
+<p style="margin:10px 0 4px">C. Beam (across view)</p><img src="fx-bolt-beam.webp" alt="C. Beam (across view)">
+<p style="margin:10px 0 4px">Lethal hit leading into death</p><img src="fx-bolt-lethal.webp" alt="Lethal hit leading into death">
+<h2>3. Leaving play: shader only, no real footage yet</h2><p style="margin:10px 0 4px">A. Burn</p><img src="fx-burn.webp" alt="A. Burn">
+<p style="margin:10px 0 4px">B. Burn shaped by the card's art</p><img src="fx-burn-art.webp" alt="B. Burn shaped by the card's art">
+<p style="margin:10px 0 4px">C. Crumble</p><img src="fx-crumble.webp" alt="C. Crumble">
+<p style="margin:10px 0 4px">D. Cut</p><img src="fx-cut.webp" alt="D. Cut">
+<p style="margin:10px 0 4px">Exile: white-out</p><img src="fx-exile.webp" alt="Exile: white-out">
+<h2>4. World reacts: board wipe</h2><p style="margin:10px 0 4px">Dim, flash, cards leave</p><img src="fx-wipe.webp" alt="Dim, flash, cards leave">
+<h2>7. Stack as a stage: hang right side</h2><p style="margin:10px 0 4px">Cast, response, resolve</p><img src="fx-stack-right.webp" alt="Cast, response, resolve">
+<h1 style="margin-top:48px">Built: the real game table with the chosen interface</h1><p>Real table code on mock game data. Smoke bands and hanging tabs as chosen.</p>
+<h2>Declaring attackers, Drevan, from above</h2><a href="built-attack.jpg"><img src="built-attack.jpg" alt="Declaring attackers, Drevan, from above"></a>
+<h2>Wasteland, spell on the stack</h2><a href="built-stack.jpg"><img src="built-stack.jpg" alt="Wasteland, spell on the stack"></a>
+<h2>Card marks close up, Wasteland, across view</h2><a href="built-marks.jpg"><img src="built-marks.jpg" alt="Card marks close up, Wasteland, across view"></a>
+<h2>Crowded board, Drevan</h2><a href="built-crowd.jpg"><img src="built-crowd.jpg" alt="Crowded board, Drevan"></a>
+<h2>Phone width</h2><a href="built-phone.jpg"><img src="built-phone.jpg" alt="Phone width"></a>
+<h2>Known gap: targets across players still open the old overview</h2><a href="built-overview.jpg"><img src="built-overview.jpg" alt="Known gap: targets across players still open the old overview"></a>
+<h1 style="margin-top:48px">Mock: K1 hanging tab, refined</h1><p>No box outline. Quiet while numbers are as printed; a line of the world's light (raised) or fire (damaged) once they change. Counters: diamond, count, name.</p>
+<a href="polish-final-drevan.jpg"><img src="polish-final-drevan.jpg" alt="K1 final, drevan"></a>
+<a href="polish-final-wasteland.jpg"><img src="polish-final-wasteland.jpg" alt="K1 final, wasteland"></a>
+<h1 style="margin-top:48px">Earlier: four more card-mark options</h1><p>Left to right: plain, raised by counters, damaged, just arrived, attacking, equipped and targeted, other counters, tapped.</p>
+<h2>K4. Reprint: nothing added; the card's own number box is reprinted only when it changes. Counters are diamonds on the lower edge</h2><a href="polish-reprint-drevan.jpg"><img src="polish-reprint-drevan.jpg" alt="K4. Reprint: nothing added; the card's own number box is reprinted only when it changes. Counters are diamonds on the lower edge, drevan"></a>
+<a href="polish-reprint-wasteland.jpg"><img src="polish-reprint-wasteland.jpg" alt="K4. Reprint: nothing added; the card's own number box is reprinted only when it changes. Counters are diamonds on the lower edge, wasteland"></a>
+<h2>K5. Numerals: no box; large thin figures half behind the card's lower edge, counters as tally strokes</h2><a href="polish-numerals-drevan.jpg"><img src="polish-numerals-drevan.jpg" alt="K5. Numerals: no box; large thin figures half behind the card's lower edge, counters as tally strokes, drevan"></a>
+<a href="polish-numerals-wasteland.jpg"><img src="polish-numerals-wasteland.jpg" alt="K5. Numerals: no box; large thin figures half behind the card's lower edge, counters as tally strokes, wasteland"></a>
+<h2>K6. Spine: thin strip down the right edge, power top, toughness bottom, counters as notches</h2><a href="polish-spine-drevan.jpg"><img src="polish-spine-drevan.jpg" alt="K6. Spine: thin strip down the right edge, power top, toughness bottom, counters as notches, drevan"></a>
+<a href="polish-spine-wasteland.jpg"><img src="polish-spine-wasteland.jpg" alt="K6. Spine: thin strip down the right edge, power top, toughness bottom, counters as notches, wasteland"></a>
+<h2>K7. Fade: the card's lower edge darkens into the world's shadow, numbers sit in the shade</h2><a href="polish-fade-drevan.jpg"><img src="polish-fade-drevan.jpg" alt="K7. Fade: the card's lower edge darkens into the world's shadow, numbers sit in the shade, drevan"></a>
+<a href="polish-fade-wasteland.jpg"><img src="polish-fade-wasteland.jpg" alt="K7. Fade: the card's lower edge darkens into the world's shadow, numbers sit in the shade, wasteland"></a>
+<h1 style="margin-top:48px">Earlier: two bands, polished three ways</h1><p>Each world lends the interface its light as accent and its shadow as band colour. Mock only.</p>
+<h2>B1. Smoke: painting darkens into the band, no edge; a line of the world's light when the game waits for you</h2><a href="polish-smoke-drevan.jpg"><img src="polish-smoke-drevan.jpg" alt="B1. Smoke: painting darkens into the band, no edge; a line of the world's light when the game waits for you, drevan"></a>
+<a href="polish-smoke-wasteland.jpg"><img src="polish-smoke-wasteland.jpg" alt="B1. Smoke: painting darkens into the band, no edge; a line of the world's light when the game waits for you, wasteland"></a>
+<h2>B2. Forged rail: solid band in the world's shadow colour, fine double rule in its metal, ember on the current step</h2><a href="polish-forged-drevan.jpg"><img src="polish-forged-drevan.jpg" alt="B2. Forged rail: solid band in the world's shadow colour, fine double rule in its metal, ember on the current step, drevan"></a>
+<a href="polish-forged-wasteland.jpg"><img src="polish-forged-wasteland.jpg" alt="B2. Forged rail: solid band in the world's shadow colour, fine double rule in its metal, ember on the current step, wasteland"></a>
+<h2>B3. Letterbox: pure black cinema bars, same in every world</h2><a href="polish-letterbox-drevan.jpg"><img src="polish-letterbox-drevan.jpg" alt="B3. Letterbox: pure black cinema bars, same in every world, drevan"></a>
+<a href="polish-letterbox-wasteland.jpg"><img src="polish-letterbox-wasteland.jpg" alt="B3. Letterbox: pure black cinema bars, same in every world, wasteland"></a>
+<h1 style="margin-top:48px">Pick: what a card in play shows</h1><p>Left to right: plain, raised by counters, damaged, just arrived (dimmed), attacking (lifted, hot edge), equipped and targeted, other counters, tapped.</p>
+<h2>K1. Hanging tab under the card</h2><a href="polish-tab-drevan.jpg"><img src="polish-tab-drevan.jpg" alt="K1. Hanging tab under the card, drevan"></a>
+<a href="polish-tab-wasteland.jpg"><img src="polish-tab-wasteland.jpg" alt="K1. Hanging tab under the card, wasteland"></a>
+<h2>K2. On the card, where it already prints the number</h2><a href="polish-plate-drevan.jpg"><img src="polish-plate-drevan.jpg" alt="K2. On the card, where it already prints the number, drevan"></a>
+<a href="polish-plate-wasteland.jpg"><img src="polish-plate-wasteland.jpg" alt="K2. On the card, where it already prints the number, wasteland"></a>
+<h2>K3. Light on the ground in front of the card</h2><a href="polish-ground-drevan.jpg"><img src="polish-ground-drevan.jpg" alt="K3. Light on the ground in front of the card, drevan"></a>
+<a href="polish-ground-wasteland.jpg"><img src="polish-ground-wasteland.jpg" alt="K3. Light on the ground in front of the card, wasteland"></a>
+<h1 style="margin-top:48px">Earlier: four interface layouts</h1><p>Same moment in each: your turn, declaring attackers, four players. Mock only, nothing built yet. Each shown on both worlds.</p>
+<h2>A. Bare type: no panels, text on the painting</h2><a href="chrome-bare-drevan.jpg"><img src="chrome-bare-drevan.jpg" alt="A. Bare type: no panels, text on the painting, drevan"></a>
+<a href="chrome-bare-wasteland.jpg"><img src="chrome-bare-wasteland.jpg" alt="A. Bare type: no panels, text on the painting, wasteland"></a>
+<h2>B. Two bands: thin dark strip top and bottom</h2><a href="chrome-bands-drevan.jpg"><img src="chrome-bands-drevan.jpg" alt="B. Two bands: thin dark strip top and bottom, drevan"></a>
+<a href="chrome-bands-wasteland.jpg"><img src="chrome-bands-wasteland.jpg" alt="B. Two bands: thin dark strip top and bottom, wasteland"></a>
+<h2>C. Ledger: solid square blocks in the corners</h2><a href="chrome-ledger-drevan.jpg"><img src="chrome-ledger-drevan.jpg" alt="C. Ledger: solid square blocks in the corners, drevan"></a>
+<a href="chrome-ledger-wasteland.jpg"><img src="chrome-ledger-wasteland.jpg" alt="C. Ledger: solid square blocks in the corners, wasteland"></a>
+<h2>D. Side margin: one dark column on the left</h2><a href="chrome-margin-drevan.jpg"><img src="chrome-margin-drevan.jpg" alt="D. Side margin: one dark column on the left, drevan"></a>
+<a href="chrome-margin-wasteland.jpg"><img src="chrome-margin-wasteland.jpg" alt="D. Side margin: one dark column on the left, wasteland"></a>
+<h1 style="margin-top:48px">In the real game (old interface still on top)</h1><p>The painted battlefield running in the actual play screen, with real game state, against the practice engine.</p>
+<h2>Wasteland, from above</h2><a href="real-wa-above.jpg"><img src="real-wa-above.jpg" alt="Wasteland, from above"></a>
+<h2>Declaring attackers</h2><a href="real-flow-attack-1.jpg"><img src="real-flow-attack-1.jpg" alt="Declaring attackers"></a>
+<h2>Declaring blockers</h2><a href="real-flow-block-1.jpg"><img src="real-flow-block-1.jpg" alt="Declaring blockers"></a>
+<h2>Drevan Table, across, zones on the left</h2><a href="real-dr-across.jpg"><img src="real-dr-across.jpg" alt="Drevan Table, across, zones on the left"></a>
+<h2>Drevan Table, from above, crowded</h2><a href="real-dr-above.jpg"><img src="real-dr-above.jpg" alt="Drevan Table, from above, crowded"></a>
+<h2>Battlefield settings in the menu</h2><a href="real-set-menu.jpg"><img src="real-set-menu.jpg" alt="Battlefield settings in the menu"></a>
+<h2>Phone width</h2><a href="real-ph-main.jpg"><img src="real-ph-main.jpg" alt="Phone width"></a>
+<h1 style="margin-top:48px">Study: surface maps</h1><p>Normal, specular and occlusion maps made by Laigter from each painting, plus a glow mask. A spell being cast throws its colour on the ground, frames and cards around it.</p>
 <h2>Lightning Bolt cast: red light on rock and frames</h2><a href="map-waste-above-bolt.jpg"><img src="map-waste-above-bolt.jpg" alt="Lightning Bolt cast: red light on rock and frames"></a>
 <h2>Counterspell cast: blue light, low view</h2><a href="map-waste-across-counter.jpg"><img src="map-waste-across-counter.jpg" alt="Counterspell cast: blue light, low view"></a>
 <h2>Kaalia enters: crimson light on her row</h2><a href="map-drevan-above-kaalia.jpg"><img src="map-drevan-above-kaalia.jpg" alt="Kaalia enters: crimson light on her row"></a>

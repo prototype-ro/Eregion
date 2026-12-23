@@ -17,7 +17,9 @@ import org.springframework.http.HttpStatus;
 
 import io.eregion.common.ApiException;
 import io.eregion.play.LobbyRules.DeckFacts;
+import io.eregion.deck.DeckLegality.Line;
 import io.eregion.play.LobbyRules.Leave;
+import io.eregion.play.LobbyRules.Problem;
 import io.eregion.play.LobbyRules.Seat;
 
 /** The lobby's rules on their own: seats, the host, ready, starting, the deck export and idle lobbies. */
@@ -51,6 +53,15 @@ class LobbyRulesTest {
 		assertThat(LobbyRules.maxSeats(8)).isEqualTo(8);
 		assertThat(status(() -> LobbyRules.maxSeats(1))).isEqualTo(HttpStatus.BAD_REQUEST);
 		assertThat(status(() -> LobbyRules.maxSeats(9))).isEqualTo(HttpStatus.BAD_REQUEST);
+	}
+
+	@Test
+	void ruleLevelsAreStrictRelaxedOrFreeAndRelaxedWhenLeftOut() {
+		assertThat(LobbyRules.ruleLevel(null)).isEqualTo("relaxed");
+		assertThat(LobbyRules.ruleLevel(" ")).isEqualTo("relaxed");
+		assertThat(LobbyRules.ruleLevel(" FREE ")).isEqualTo("free");
+		assertThat(LobbyRules.ruleLevel("strict")).isEqualTo("strict");
+		assertThat(status(() -> LobbyRules.ruleLevel("anything goes"))).isEqualTo(HttpStatus.BAD_REQUEST);
 	}
 
 	@Test
@@ -172,17 +183,102 @@ class LobbyRulesTest {
 	}
 
 	@Test
-	void aDeckMustBeSavedHaveCardsAndForCommanderACommander() {
-		DeckFacts good = new DeckFacts(false, VERSION, 1, 100);
-		assertThat(LobbyRules.deckProblem("commander", Optional.of(good))).isEmpty();
-		assertThat(LobbyRules.deckProblem("commander", Optional.empty())).contains("is gone");
-		assertThat(LobbyRules.deckProblem("commander", Optional.of(new DeckFacts(true, VERSION, 1, 100)))).contains("is in the trash");
-		assertThat(LobbyRules.deckProblem("commander", Optional.of(new DeckFacts(false, null, 0, 0)))).contains("has no saved version yet");
-		assertThat(LobbyRules.deckProblem("freeform", Optional.of(new DeckFacts(false, VERSION, 0, 0)))).contains("has no cards in its main deck");
-		assertThat(LobbyRules.deckProblem("commander", Optional.of(new DeckFacts(false, VERSION, 0, 60)))).get().asString().contains("no commander");
-		assertThat(LobbyRules.deckProblem("freeform", Optional.of(new DeckFacts(false, VERSION, 0, 60)))).isEmpty();
-		assertThatThrownBy(() -> LobbyRules.checkDeck("commander", new DeckFacts(false, VERSION, 0, 60)))
-				.isInstanceOf(ApiException.class).hasMessageStartingWith("This deck has no commander");
+	void aDeckMustBeThereOutOfTheTrashSavedAndHaveCards() {
+		assertThat(LobbyRules.unusable(Optional.of(new DeckFacts(false, VERSION, 1, 100)))).isEmpty();
+		assertThat(LobbyRules.unusable(Optional.empty())).get().extracting(Problem::code, Problem::says).containsExactly("gone", "is gone");
+		assertThat(LobbyRules.unusable(Optional.of(new DeckFacts(true, VERSION, 1, 100)))).get().extracting(Problem::code).isEqualTo("trashed");
+		assertThat(LobbyRules.unusable(Optional.of(new DeckFacts(false, null, 0, 0)))).get().extracting(Problem::code).isEqualTo("unsaved");
+		assertThat(LobbyRules.unusable(Optional.of(new DeckFacts(false, VERSION, 0, 0)))).get().extracting(Problem::code).isEqualTo("empty");
+		assertThatThrownBy(() -> LobbyRules.checkUsable(new DeckFacts(false, VERSION, 0, 0)))
+				.isInstanceOf(ApiException.class).hasMessage("This deck has no cards in its main deck");
+		// A deck that only breaks the format's rules may be chosen: its seat says why it cannot be played.
+		LobbyRules.checkUsable(new DeckFacts(false, VERSION, 0, 60));
+	}
+
+	// ---- the format's rules ----
+
+	private static final Optional<DeckFacts> SAVED = Optional.of(new DeckFacts(false, VERSION, 1, 100));
+
+	private static Line line(String name, String board, int quantity, String typeLine) {
+		return new Line(UUID.nameUUIDFromBytes(name.getBytes()), name, board, quantity, "", typeLine, "", "legal");
+	}
+
+	/** A commander and this many basic lands. */
+	private static List<Line> deck(int lands) {
+		return List.of(line("Test Commander", "commander", 1, "Legendary Creature"), line("Forest", "main", lands, "Basic Land"));
+	}
+
+	@Test
+	void aCommanderTableHoldsADeckToExactlyAHundredCards() {
+		assertThat(LobbyRules.problems("commander", SAVED, deck(99))).isEmpty();
+		// The deck from the playtest: 129 cards, which the engine refused only after the start.
+		assertThat(LobbyRules.problems("commander", SAVED, deck(128)))
+				.containsExactly(new Problem("size", 129, 100, List.of(), "29 cards over 100."));
+		assertThat(LobbyRules.problems("commander", SAVED, deck(59))).extracting(Problem::code, Problem::count, Problem::limit)
+				.containsExactly(org.assertj.core.api.Assertions.tuple("size", 60, 100));
+	}
+
+	@Test
+	void aCommanderTableNeedsACommanderAndEverythingElseTheDeckPageChecks() {
+		List<Line> noCommander = List.of(line("Forest", "main", 100, "Basic Land"));
+		assertThat(LobbyRules.problems("commander", SAVED, noCommander)).extracting(Problem::code).containsExactly("no_commander");
+
+		List<Line> banned = List.of(line("Test Commander", "commander", 1, "Legendary Creature"), line("Forest", "main", 97, "Basic Land"),
+				line("Twin", "main", 2, "Instant"),
+				new Line(UUID.randomUUID(), "Outlaw", "main", 1, "", "Sorcery", "", "banned"));
+		assertThat(LobbyRules.problems("commander", SAVED, banned)).extracting(Problem::code, Problem::count, Problem::cards).containsExactly(
+				org.assertj.core.api.Assertions.tuple("size", 101, List.of()),
+				org.assertj.core.api.Assertions.tuple("copies", 1, List.of("Twin")),
+				org.assertj.core.api.Assertions.tuple("banned", 1, List.of("Outlaw")));
+	}
+
+	@Test
+	void aFreeformTableTakesAnyDeckWithCards() {
+		assertThat(LobbyRules.problems("freeform", SAVED, deck(128))).isEmpty();
+		assertThat(LobbyRules.problems("freeform", Optional.of(new DeckFacts(false, VERSION, 0, 60)), List.of())).isEmpty();
+		assertThat(LobbyRules.problems("freeform", Optional.of(new DeckFacts(true, VERSION, 1, 100)), List.of())).extracting(Problem::code).containsExactly("trashed");
+		assertThat(LobbyRules.judged("freeform", SAVED)).isFalse();
+		assertThat(LobbyRules.judged("commander", SAVED)).isTrue();
+		assertThat(LobbyRules.judged("commander", Optional.empty())).as("a deck that cannot be used is not read").isFalse();
+	}
+
+	@Test
+	void aDeckThatCannotBeUsedIsNotHeldToTheFormatAsWell() {
+		assertThat(LobbyRules.problems("commander", Optional.of(new DeckFacts(true, VERSION, 1, 100)), deck(128))).extracting(Problem::code).containsExactly("trashed");
+	}
+
+	@Test
+	void nobodyIsReadyWithADeckTheTableCannotPlay() {
+		LobbyRules.checkPlayable(List.of());
+		assertThatThrownBy(() -> LobbyRules.checkPlayable(LobbyRules.problems("commander", SAVED, deck(128))))
+				.isInstanceOf(ApiException.class).hasMessage("This deck is not legal in Commander: 29 cards over 100");
+		assertThat(status(() -> LobbyRules.checkPlayable(LobbyRules.problems("commander", SAVED, deck(128))))).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThatThrownBy(() -> LobbyRules.checkPlayable(LobbyRules.problems("commander", SAVED, List.of(line("Forest", "main", 98, "Basic Land")))))
+				.hasMessage("This deck is not legal in Commander: 2 cards short of 100. No commander chosen");
+	}
+
+	@Test
+	void theStartNamesEverySeatWhoseDeckCannotBePlayed() {
+		Seat hostSeat = seat(0, HOST, "Host", DECK, true);
+		Seat annaSeat = seat(1, ANNA, "Anna", OTHER_DECK, true);
+		Seat bertSeat = seat(2, BERT, "Bert", DECK, false);
+		java.util.Map<Seat, List<Problem>> problems = new java.util.LinkedHashMap<>();
+		problems.put(hostSeat, List.of());
+		LobbyRules.checkDecks(problems);
+
+		problems.put(annaSeat, LobbyRules.problems("commander", SAVED, deck(128)));
+		problems.put(bertSeat, LobbyRules.problems("commander", Optional.of(new DeckFacts(true, VERSION, 1, 100)), List.of()));
+		assertThatThrownBy(() -> LobbyRules.checkDecks(problems)).isInstanceOf(ApiException.class)
+				.hasMessage("Anna's deck is not legal in Commander: 29 cards over 100. Bert's deck is in the trash");
+		assertThat(status(() -> LobbyRules.checkDecks(problems))).isEqualTo(HttpStatus.CONFLICT);
+	}
+
+	@Test
+	void theStartChecksTheHostAndTheSeatsBeforeAnyDeckAndReadinessAfter() {
+		assertThat(status(() -> LobbyRules.checkMayStart("open", HOST, ANNA, table(false)))).isEqualTo(HttpStatus.FORBIDDEN);
+		LobbyRules.checkMayStart("open", HOST, HOST, table(false));
+		assertThatThrownBy(() -> LobbyRules.checkAllReady(table(false))).hasMessage("Waiting for Anna to be ready");
+		LobbyRules.checkAllReady(table(true));
 	}
 
 	// ---- the deck export ----

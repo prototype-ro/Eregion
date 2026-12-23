@@ -106,9 +106,13 @@ test("lobby seats carry a look: null by default, the player's own when given, sa
 
   db = startLobby(db, host.id, "AAAAAAAA", { engine: "mock", room: "r1" }, NOW).db;
   const decks = lobbyDecks(db, host.id, "AAAAAAAA", FAKE_DECKS, lookOf);
+  // Only the caller's own seat comes back, with its look; each guest's own call carries that guest's.
+  assert.equal(decks.length, 1);
   assert.equal(decks[0].sleeve, sleeve.image);
-  assert.deepEqual(decks.slice(1).map((deck) => deck.sleeve), guests.map((seat) => seat.sleeve));
-  assert.deepEqual(decks.slice(1).map((deck) => deck.playmat), guests.map((seat) => seat.playmat));
+  for (const guest of guests) {
+    const own = lobbyDecks(db, guest.userId, "AAAAAAAA", FAKE_DECKS, lookOf);
+    assert.deepEqual(own.map((deck) => [deck.seat, deck.sleeve, deck.playmat]), [[guest.seat, guest.sleeve, guest.playmat]]);
+  }
 });
 
 test("a picture far from its kind's shape is flagged, a close one is not", () => {

@@ -30,7 +30,21 @@ public final class LobbyData {
                              List<CardEntry> cards) {
     }
 
-    public record Lobby(String code, String name, String format, List<SeatInfo> seats, Map<Integer, DeckExport> decks) {
+    /**
+     * ruleLevel: the host's manual-action level, "strict", "relaxed" or "free"; null (an older API) reads as strict.
+     * gameBegunAt: when a bridge told the site this lobby's game had begun (see LostGames); null when the site does
+     * not say (an older API) or no game has begun.
+     */
+    public record Lobby(String code, String name, String format, List<SeatInfo> seats, Map<Integer, DeckExport> decks,
+                        String ruleLevel, String gameBegunAt) {
+        public Lobby(String code, String name, String format, List<SeatInfo> seats, Map<Integer, DeckExport> decks) {
+            this(code, name, format, seats, decks, null, null);
+        }
+
+        public Lobby(String code, String name, String format, List<SeatInfo> seats, Map<Integer, DeckExport> decks,
+                     String ruleLevel) {
+            this(code, name, format, seats, decks, ruleLevel, null);
+        }
     }
 
     /** Takes the API's {@code { lobby, decks }} and also a lobby object with {@code decks} inside (dev files). */
@@ -49,7 +63,9 @@ public final class LobbyData {
             decks.put(d.seat(), d);
         }
         String format = str(o, "format") == null ? "commander" : str(o, "format");
-        return new Lobby(str(o, "code"), str(o, "name"), format, seats, decks);
+        // The site may say it on the lobby or beside it (as it does with decks).
+        String begun = str(o, "gameBegunAt") != null ? str(o, "gameBegunAt") : str(root, "gameBegunAt");
+        return new Lobby(str(o, "code"), str(o, "name"), format, seats, decks, str(o, "ruleLevel"), begun);
     }
 
     public static DeckExport parseDeck(JsonObject d) {

@@ -313,10 +313,18 @@ test("resync repeats hello, the state and the open prompt", () => {
 
 test("a fresh game starts on turn one with empty boards and forty life", () => {
   const driver = new Driver(3, "fresh");
+  // With three players the first mulligan is free (CR 103.5c): the second one puts a card on the bottom.
+  assert.equal(driver.prompt?.kind === "mulligan" && driver.prompt.nextFree, true);
+  driver.answer({ kind: "mulligan", keep: false });
+  assert.equal(driver.prompt?.kind === "mulligan" && driver.prompt.bottomIfKept, 0);
   driver.answer({ kind: "mulligan", keep: false });
   assert.equal(driver.prompt?.kind === "mulligan" && driver.prompt.handSize, 7);
+  assert.equal(driver.prompt?.kind === "mulligan" && driver.prompt.bottomIfKept, 1);
+  assert.equal(driver.state.seats[0].pregame?.mulligans, 2);
+  assert.equal(driver.state.startingSeat, driver.state.seats[0].id);
   driver.answer({ kind: "mulligan", keep: true });
-  assert.equal(driver.prompt?.kind, "pick");
+  assert.equal(driver.prompt?.kind === "pick" && driver.prompt.purpose, "mulliganBottom");
+  assert.equal(driver.state.seats[0].pregame?.state, "bottom");
   driver.answer({ kind: "pick", ids: [driver.me.hand![0].id] });
   assert.equal(driver.me.hand!.length, 7);
   assert.equal(driver.state.turn, 1);
@@ -385,7 +393,8 @@ test("pregame: on a fresh table another seat takes a mulligan and keeps six", ()
   const driver = new Driver(4, "fresh");
   driver.answer({ kind: "mulligan", keep: true });
   assert.ok(driver.logs.includes("Thane takes a mulligan."));
-  assert.ok(driver.logs.includes("Thane keeps 6 cards."));
+  // Four players: that first mulligan is free, so Thane keeps seven.
+  assert.ok(driver.logs.includes("Thane keeps 7 cards."));
 });
 
 test("the game ends in stage over", () => {
@@ -396,7 +405,7 @@ test("the game ends in stage over", () => {
 
 test("priority offers long passes, and refuses one that is not on offer", () => {
   const driver = toMain(4);
-  assert.deepEqual(driver.prompt?.kind === "priority" && driver.prompt.passUntil, ["nextStep", "endOfTurn", "myTurn"]);
+  assert.deepEqual(driver.prompt?.kind === "priority" && driver.prompt.passUntil, ["nextStep", "endOfTurn", "myTurn", "endStep", "nextMain", "endStepBeforeMyTurn"]);
   driver.answer({ kind: "pass", until: "stackEmpty" });
   assert.deepEqual(driver.errors, ["bad_answer"]);
   assert.equal(driver.prompt?.kind, "priority");
@@ -510,4 +519,127 @@ test("commander damage is keyed by owner seat and commander name", () => {
   const driver = new Driver(4);
   assert.deepEqual(Object.keys(driver.me.commanderDamage), ["1:Krenko, Mob Boss"]);
   assert.deepEqual(driver.state.seats.map((seat) => seat.id), ["0", "1", "2", "3"]);
+});
+
+// ---- Hidden steps: flow and Hold (docs/play/protocol.md) ----
+
+const flowOf = (driver: Driver) => (driver.prompt?.kind === "priority" ? driver.prompt.flow : undefined);
+
+test("flow: the own main phase before combat offers Attack, after combat End turn", () => {
+  const driver = toMain(4);
+  assert.equal(driver.state.activeSeat, "0");
+  // The developed table has creatures that can attack.
+  assert.equal(flowOf(driver), "main");
+  driver.answer({ kind: "pass" });
+  assert.equal(driver.prompt?.kind, "attackers");
+  driver.answer({ kind: "attackers", attacks: [] });
+  assert.equal(flowOf(driver), "afterCombat");
+});
+
+test("flow: with nothing to attack with the first main phase is afterCombat, End turn only", () => {
+  const driver = new Driver(2, "fresh");
+  driver.answer({ kind: "mulligan", keep: true });
+  for (let n = 0; n < 60 && !(driver.prompt?.kind === "priority" && driver.state.activeSeat === "0" && driver.state.phase === "main1"); n += 1) simple(driver, new Set());
+  assert.equal(driver.state.phase, "main1");
+  assert.equal(flowOf(driver), "afterCombat");
+});
+
+test("flow: every priority prompt of the mock carries a flow the table knows", () => {
+  const driver = new Driver(4);
+  const seen = new Set<string>();
+  for (let n = 0; n < 300 && !driver.winners && driver.prompt; n += 1) {
+    if (driver.prompt.kind === "priority") {
+      assert.ok(["respond", "main", "afterCombat", "held"].includes(String(driver.prompt.flow)), String(driver.prompt.flow));
+      seen.add(String(driver.prompt.flow));
+      // Never asked on another player's turn with an empty stack while Hold is off.
+      if (driver.state.activeSeat !== "0") assert.ok(driver.state.stack.length > 0);
+    }
+    simple(driver, new Set());
+  }
+  assert.ok(seen.has("main") || seen.has("afterCombat"));
+});
+
+test("Hold: with it on the seat is asked at another player's end step, and it goes off at its own first main", () => {
+  const driver = toMain(4);
+  driver.send({ t: "flow", hold: true });
+  // The own turn: main, no attack, after combat, then the own end step, asked because Hold is on.
+  driver.answer({ kind: "pass" });
+  if (driver.prompt?.kind === "attackers") driver.answer({ kind: "attackers", attacks: [] });
+  assert.equal(flowOf(driver), "afterCombat");
+  driver.answer({ kind: "pass" });
+  assert.equal(flowOf(driver), "held");
+  assert.equal(driver.state.phase, "ending");
+  // Through the other players' turns: every priority question on them is a respond or a held one, and at least one
+  // comes in an end step with nothing on the stack.
+  let endSteps = 0;
+  // The mock answered the switch with the state it now has; the next flow message is the one that turns it off.
+  assert.deepEqual(driver.all.filter((message) => message.t === "flow"), [{ t: "flow", hold: true }]);
+  const flowAt = () => driver.all.findIndex((message) => message.t === "flow" && !message.hold);
+  for (let n = 0; n < 200 && driver.prompt && !driver.winners; n += 1) {
+    if (driver.state.activeSeat === "0" && driver.state.phase === "main1" && driver.prompt.kind === "priority") break;
+    if (driver.prompt.kind === "priority" && driver.state.activeSeat !== "0" && driver.state.phase === "ending" && driver.state.stack.length === 0) {
+      assert.equal(flowOf(driver), "held");
+      endSteps += 1;
+    }
+    simple(driver, new Set());
+  }
+  assert.ok(endSteps >= 1, "asked at an opponent's end step");
+  // The own next first main: Hold went off and the table was told, before the question.
+  assert.equal(driver.state.activeSeat, "0");
+  const told = driver.all[flowAt()];
+  assert.deepEqual(told, { t: "flow", hold: false });
+  assert.ok(flowAt() < driver.all.lastIndexOf(driver.all.findLast((message) => message.t === "prompt" && message.prompt !== null)!));
+  assert.ok(["main", "afterCombat"].includes(String(flowOf(driver))));
+});
+
+test("Hold: turning it off passes a question that was open only because of it", () => {
+  const driver = toMain(4);
+  driver.send({ t: "flow", hold: true });
+  driver.answer({ kind: "pass" });
+  if (driver.prompt?.kind === "attackers") driver.answer({ kind: "attackers", attacks: [] });
+  driver.answer({ kind: "pass" });
+  assert.equal(flowOf(driver), "held");
+  const held = driver.prompt!.id;
+  driver.send({ t: "flow", hold: false });
+  assert.deepEqual(driver.errors, []);
+  assert.notEqual(driver.prompt?.id, held);
+  assert.notEqual(flowOf(driver), "held");
+});
+
+test("Hold off: nothing is asked in an end step", () => {
+  const driver = toMain(4);
+  for (let n = 0; n < 200 && driver.prompt && !driver.winners; n += 1) {
+    if (driver.prompt.kind === "priority") assert.notEqual(driver.state.phase, "ending");
+    simple(driver, new Set());
+  }
+});
+
+test("an older table's autoPass message is accepted and ignored", () => {
+  const driver = toMain(4);
+  const before = driver.prompt?.id;
+  driver.send({ t: "autoPass", noResponse: false } as unknown as ClientMessage);
+  assert.deepEqual(driver.errors, []);
+  assert.equal(driver.prompt?.id, before);
+});
+
+test("liveness: a beat is answered with a beat, a nudge is logged once and then refused, and neither disturbs the open question", () => {
+  const driver = new Driver(3);
+  const open = driver.prompt?.id;
+  assert.ok(open);
+  assert.deepEqual(driver.game.receive({ t: "beat" }), [{ t: "beat" }]);
+  assert.deepEqual(driver.game.receive({ t: "beat", here: true }), [{ t: "beat" }]);
+  const other = driver.state.seats.find((seat) => seat.id !== driver.game.snapshot().seats[0].id)!;
+  const you = driver.all.find((message) => message.t === "hello")!;
+  const target = driver.state.seats.find((seat) => you.t === "hello" && seat.id !== you.you) ?? other;
+  const first = driver.game.receive({ t: "nudge", seat: target.id });
+  assert.ok(first.some((message) => message.t === "log" && /nudges/.test(message.text)), "everyone reads the nudge");
+  assert.ok(!first.some((message) => message.t === "error"));
+  const again = driver.game.receive({ t: "nudge", seat: target.id });
+  assert.deepEqual(again.filter((message) => message.t === "error").map((message) => (message.t === "error" ? message.code : "")), ["nudge_refused"]);
+  const self = driver.game.receive({ t: "nudge", seat: you.t === "hello" && you.you ? you.you : "" });
+  assert.deepEqual(self.filter((message) => message.t === "error").map((message) => (message.t === "error" ? message.code : "")), ["nudge_refused"]);
+  // No stale_prompt, and the question asked before is still the one open.
+  assert.equal(driver.prompt?.id, open);
+  driver.answer({ kind: "pass" });
+  assert.ok(!driver.errors.includes("stale_prompt"));
 });

@@ -24,6 +24,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,6 +37,119 @@ public final class Prompts {
 
     private Prompts() {
     }
+
+    /** The highest number a number prompt offers when the engine sets no real bound. */
+    static final int NUMBER_MAX = 99;
+
+    /**
+     * True when the player can respond to what is on the stack: XMage lists something they can cast or activate that
+     * is not a free mana ability. A mana ability that only taps or untaps and spends mana changes nothing anyone can
+     * see before it is needed (CR 605.3a: it does not use the stack); one that sacrifices, discards, exiles, pays life
+     * or removes counters (Ashnod's Altar, Treasure, Food Chain) is a real play in response and keeps the question.
+     */
+    public static boolean canRespond(GameView gv) {
+        if (gv == null || gv.getCanPlayObjects() == null) {
+            return false;
+        }
+        for (mage.players.PlayableObjectStats stats : gv.getCanPlayObjects().getObjects().values()) {
+            if (stats == null) {
+                continue;
+            }
+            for (String name : stats.getPlayableAbilityNames()) {
+                if (!isManaAbility(name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * XMage's text of a mana ability whose cost is only {T}, {Q} and mana symbols: "{T}: Add {G}.", "{1}, {T}: Add
+     * {C}{C}." Not "{T}, Sacrifice this artifact: Add one mana of any color." nor "Sacrifice a creature: Add {C}{C}."
+     * The same rule as the table's own (frontend/src/lib/play/priority.ts freeManaCost). XMage cuts the names it lists
+     * at 50 characters, after the cost in every case that matters; a name cut before its colon is not a free mana
+     * ability here, so the player is asked.
+     */
+    public static boolean isManaAbility(String name) {
+        String plain = name == null ? "" : Texts.plain(name);
+        int colon = plain.indexOf(':');
+        if (colon < 0 || !MANA_EFFECT.matcher(plain).find()) {
+            return false;
+        }
+        return FREE_COST.matcher(plain.substring(0, colon)).matches();
+    }
+
+    private static final java.util.regex.Pattern MANA_EFFECT =
+            java.util.regex.Pattern.compile(":\\s*add\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern FREE_COST = java.util.regex.Pattern.compile("(\\s|,|\\{[^}]*\\})*");
+
+    /** XMage's "Done" and "Cancel" entries in a mode picker. */
+    public static boolean isModeControl(UUID key) {
+        return mage.abilities.Modes.CHOOSE_OPTION_DONE_ID.equals(key) || mage.abilities.Modes.CHOOSE_OPTION_CANCEL_ID.equals(key);
+    }
+
+    /**
+     * {selected, max, min} for XMage's mode picker of a spell or ability that has the player choose more than one mode
+     * ("Choose mode (selected 0 of 3, min 1)"); null for anything else, a "choose one" included (that stays a
+     * single choice) and modes paid with paws ({P}), which keep XMage's own one-at-a-time questions.
+     */
+    public static int[] modeCounter(EnginePrompt ep) {
+        if (ep.method() != ClientCallbackMethod.GAME_CHOOSE_ABILITY || ep.abilities() == null) {
+            return null;
+        }
+        String text = ep.text();
+        if (!text.startsWith("Choose mode") || text.contains("{P}")) {
+            return null;
+        }
+        int[] c = Texts.selectedOf(text);
+        if (c == null || c[1] < 2 || c[0] != 0) {
+            return null;
+        }
+        return c;
+    }
+
+    /**
+     * Whether the spell or ability whose modes are asked lets the same mode be chosen more than once (CR 700.2d,
+     * "You may choose the same mode more than once."): read from its rules on the stack, where it is while its modes
+     * are chosen. XMage keeps such a mode on offer after it was chosen (HumanPlayer.chooseMode).
+     */
+    public static boolean modesRepeat(EnginePrompt ep) {
+        GameView gv = ep.view();
+        if (gv == null || gv.getStack() == null) {
+            return false;
+        }
+        String text = ep.text();
+        for (CardView c : gv.getStack().values()) {
+            if (c.getName() == null || c.getName().isEmpty() || !text.contains(c.getName()) || c.getRules() == null) {
+                continue;
+            }
+            for (String rule : c.getRules()) {
+                if (repeatRule(rule)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** A rules line saying a mode may be chosen more than once. */
+    public static boolean repeatRule(String rule) {
+        return rule != null && Texts.plain(rule).toLowerCase(java.util.Locale.ROOT).contains("same mode more than once");
+    }
+
+    /** A later question of the same mode picker: some modes already chosen. */
+    public static boolean isModeFollowUp(EnginePrompt ep) {
+        if (ep.method() != ClientCallbackMethod.GAME_CHOOSE_ABILITY || ep.abilities() == null || !ep.text().startsWith("Choose mode")) {
+            return false;
+        }
+        int[] c = Texts.selectedOf(ep.text());
+        return c != null && c[0] > 0;
+    }
+
+    /** Every pass a priority prompt offers; each but nextStep is one of XMage's own long passes (see Room.longPassAction). */
+    public static final List<String> PASS_UNTIL = List.of("nextStep", "stackEmpty", "endOfTurn", "myTurn",
+            "endStep", "nextMain", "endStepBeforeMyTurn");
 
     /** One question from the engine that waits for an answer, as received. */
     public record EnginePrompt(ClientCallbackMethod method, String html, Map<String, Serializable> options,
@@ -195,6 +309,10 @@ public final class Prompts {
         public int maxPicks = 1;
         /** XMage has a way to back out of this question. */
         public boolean cancellable;
+        /** choice: the first question of a "choose one or more" (several keys answer it; see Room.modeQueue). */
+        public boolean modes;
+        /** priority: shown while the player held priority; answering it uses the hold up. */
+        public boolean held;
         /** pick: the ids on offer; mana: the sources on offer. An answer naming anything else is refused here. */
         public final Set<String> offered = new LinkedHashSet<>();
 
@@ -207,6 +325,68 @@ public final class Prompts {
     }
 
     public static Open open(Table t, String viewer, EnginePrompt ep, String id) {
+        Open open = openAsAsked(t, viewer, ep, id);
+        // "{this}" in a question or its options is the name of the object asking.
+        String text = open.json.has("text") && open.json.get("text").isJsonPrimitive() ? open.json.get("text").getAsString() : null;
+        boolean inOptions = open.json.has("options") && open.json.get("options").toString().contains("{this}");
+        if ((text != null && text.contains("{this}")) || inOptions) {
+            UUID source = Texts.objectId(ep.options().get("secondMessage") instanceof String s ? s : null);
+            if (source == null) {
+                source = Texts.objectId(ep.html());
+            }
+            String name = nameInState(t, ep.view(), source);
+            if (text != null) {
+                open.json.addProperty("text", Texts.withThis(text, name));
+            }
+            if (inOptions) {
+                for (com.google.gson.JsonElement e : open.json.getAsJsonArray("options")) {
+                    JsonObject o = e.getAsJsonObject();
+                    if (o.has("label")) {
+                        o.addProperty("label", Texts.withThis(o.get("label").getAsString(), name));
+                    }
+                }
+            }
+        }
+        return open;
+    }
+
+    /** The name of a visible object, or of a spell or ability's source on the stack; null when not known. */
+    static String nameInState(Table t, GameView gv, UUID id) {
+        if (id == null || gv == null) {
+            return null;
+        }
+        List<Map<UUID, ? extends CardView>> zones = new ArrayList<>();
+        zones.add(gv.getMyHand());
+        for (PlayerView p : gv.getPlayers()) {
+            zones.add(p.getBattlefield());
+            zones.add(p.getGraveyard());
+            zones.add(p.getExile());
+        }
+        for (Map<UUID, ? extends CardView> z : zones) {
+            CardView c = z == null ? null : z.get(id);
+            if (c != null) {
+                return c.isFaceDown() ? null : c.getName();
+            }
+        }
+        for (PlayerView p : gv.getPlayers()) {
+            for (mage.view.CommandObjectView co : p.getCommandObjectList()) {
+                if (id.equals(co.getId())) {
+                    return co.getName();
+                }
+            }
+        }
+        for (CardView c : gv.getStack().values()) {
+            if (id.equals(c.getId()) || id.equals(t.knowledge.cardOfSpell(c.getId()))) {
+                return StateMapper.thisName(c);
+            }
+            if (c instanceof mage.view.StackAbilityView sa && sa.getSourceCard() != null && id.equals(sa.getSourceCard().getId())) {
+                return StateMapper.thisName(c);
+            }
+        }
+        return null;
+    }
+
+    private static Open openAsAsked(Table t, String viewer, EnginePrompt ep, String id) {
         GameView gv = ep.view();
         SeatMeta me = t.seat(viewer);
         JsonObject p = new JsonObject();
@@ -241,16 +421,16 @@ public final class Prompts {
                 } else if (ep.isBlockers()) {
                     kind = "blockers";
                     p.add("canBlock", ids(t, withDeclared(ep.optionIds("possibleBlockers"), gv, me, false)));
-                    p.add("attackers", attackersOf(gv, me));
+                    p.add("attackers", attackersOf(t, gv, me));
                 } else {
                     kind = "priority";
                     p.addProperty("canPass", true);
                     JsonArray until = new JsonArray();
-                    until.add("nextStep");
-                    until.add("stackEmpty");
-                    until.add("endOfTurn");
-                    until.add("myTurn");
+                    PASS_UNTIL.forEach(until::add);
                     p.add("passUntil", until);
+                    // Whether XMage lists anything the player can do now but mana abilities: the table passes for
+                    // a player with nothing (their setting), and never for one with something.
+                    p.addProperty("canRespond", canRespond(gv));
                 }
                 open = new Open(id, kind, p, ep);
             }
@@ -284,7 +464,7 @@ public final class Prompts {
                         }
                     }
                     int offered = objects.size() + seats.size();
-                    int[] limits = pickLimits(Texts.selectedOf(text), ep.required(), offered);
+                    int[] limits = pickLimits(Texts.selectedOf(text), ep.required(), offered, emptyOk(ep));
                     int min = limits[0];
                     int max = limits[1];
                     p.addProperty("min", min);
@@ -305,13 +485,41 @@ public final class Prompts {
             case GAME_CHOOSE_ABILITY -> {
                 kind = "choice";
                 JsonArray options = new JsonArray();
-                for (Map.Entry<UUID, String> e : ep.abilities().entrySet()) {
-                    options.add(optionJson(e.getKey().toString(), t.display(e.getValue())));
+                int[] modes = modeCounter(ep);
+                if (modes != null) {
+                    // "Choose one or more": XMage asks for one mode at a time; the player chooses them all at once
+                    // here, and the room answers XMage's next questions from that choice.
+                    for (Map.Entry<UUID, String> e : ep.abilities().entrySet()) {
+                        if (!isModeControl(e.getKey())) {
+                            options.add(optionJson(e.getKey().toString(), t.display(e.getValue())));
+                        }
+                    }
+                    // Confluences (CR 700.2d): a mode may be chosen more than once, and the answer repeats its key.
+                    boolean repeats = modesRepeat(ep);
+                    int max = repeats ? modes[1] : Math.min(modes[1], options.size());
+                    // XMage offers "Done" before any mode is chosen only when none is a valid answer ("choose up to",
+                    // or modes that may all be left out): min 0, answered with no keys.
+                    boolean noneOk = ep.abilities().containsKey(mage.abilities.Modes.CHOOSE_OPTION_DONE_ID);
+                    p.add("options", options);
+                    p.addProperty("min", noneOk ? 0 : Math.min(Math.max(modes[2], 1), max));
+                    p.addProperty("max", max);
+                    if (repeats) {
+                        p.addProperty("repeats", true);
+                    }
+                    open = new Open(id, kind, p, ep);
+                    open.modes = true;
+                } else {
+                    for (Map.Entry<UUID, String> e : ep.abilities().entrySet()) {
+                        // XMage's own "Cancel" entry is the prompt's cancel (cancellable below), not an option.
+                        if (!Texts.plain(e.getValue()).equalsIgnoreCase("Cancel")) {
+                            options.add(optionJson(e.getKey().toString(), t.display(e.getValue())));
+                        }
+                    }
+                    p.add("options", options);
+                    p.addProperty("min", 1);
+                    p.addProperty("max", 1);
+                    open = new Open(id, kind, p, ep);
                 }
-                p.add("options", options);
-                p.addProperty("min", 1);
-                p.addProperty("max", 1);
-                open = new Open(id, kind, p, ep);
             }
             case GAME_CHOOSE_CHOICE -> {
                 kind = "choice";
@@ -387,6 +595,9 @@ public final class Prompts {
                 }
                 p.add("payable", payable);
                 p.add("pool", pool);
+                if (gv != null && gv.getSpecial()) {
+                    p.addProperty("special", true);     // delve, convoke or improvise can pay part of it
+                }
                 open = new Open(id, kind, p, ep);
                 for (com.google.gson.JsonElement e : payable) {
                     open.offered.add(e.getAsString());
@@ -395,7 +606,8 @@ public final class Prompts {
             case GAME_GET_AMOUNT -> {
                 kind = "number";
                 p.addProperty("min", ep.min());
-                p.addProperty("max", ep.max());
+                // XMage asks X with no upper bound (Integer.MAX_VALUE): a table needs a number it can show.
+                p.addProperty("max", Math.max(ep.min(), Math.min(ep.max(), NUMBER_MAX)));
                 open = new Open(id, kind, p, ep);
             }
             case GAME_GET_MULTI_AMOUNT -> {
@@ -431,11 +643,10 @@ public final class Prompts {
                 String headline = (title == null ? "" : t.display(title.toString()) + " ")
                         + (header == null ? "" : t.display(header.toString()) + " ");
                 p.addProperty("text", (headline + labels).trim());
-                p.addProperty("total", ep.max());
+                distributeLimits(p, amounts, ep.min(), ep.max());
                 JsonArray among = new JsonArray();
                 keys.forEach(among::add);
                 p.add("among", among);
-                p.addProperty("min", ep.min());
                 open = new Open(id, kind, p, ep);
                 open.amongKeys = keys;
             }
@@ -457,6 +668,28 @@ public final class Prompts {
     private static String option(EnginePrompt ep, String key, String fallback) {
         Object v = ep.options().get(key);
         return v == null ? fallback : v.toString();
+    }
+
+    /**
+     * A "distribute" question's numbers. XMage gives a range for the sum and, per row, a least, a most and a
+     * starting amount. `min` stays for older tables: the least any single row must get.
+     */
+    static void distributeLimits(JsonObject p, List<MultiAmountMessage> amounts, int totalMin, int totalMax) {
+        JsonArray limits = new JsonArray();
+        int least = Integer.MAX_VALUE;
+        for (MultiAmountMessage m : amounts) {
+            int max = Math.max(m.min, Math.min(m.max, totalMax));
+            JsonObject row = new JsonObject();
+            row.addProperty("min", m.min);
+            row.addProperty("max", max);
+            row.addProperty("start", Math.max(m.min, Math.min(m.defaultValue, max)));
+            limits.add(row);
+            least = Math.min(least, m.min);
+        }
+        p.addProperty("total", totalMax);
+        p.addProperty("totalMin", Math.max(0, Math.min(totalMin, totalMax)));
+        p.addProperty("min", amounts.isEmpty() ? 0 : least);
+        p.add("limits", limits);
     }
 
     private static JsonObject optionJson(String key, String label) {
@@ -505,8 +738,37 @@ public final class Prompts {
      * number), what is still to choose. Without a counter the engine asks for one at a time.
      */
     static int[] pickLimits(int[] counter, boolean required, int offered) {
+        return pickLimits(counter, required, offered, null);
+    }
+
+    /**
+     * Whether the engine takes "done" now (no more picks): XMage offers its "Done" button (option UI.right.btn.text)
+     * only when the picks so far meet the target's minimum. Null when the question does not say (another button
+     * text set by the card, or no options at all from an older path).
+     */
+    static Boolean emptyOk(EnginePrompt ep) {
+        if (ep.method() != ClientCallbackMethod.GAME_TARGET || ep.options() == null) {
+            return null;
+        }
+        Object right = ep.options().get("UI.right.btn.text");
+        if (right == null) {
+            // XMage sends targetZone with every target question; without "Done" the minimum is not met yet.
+            return ep.options().containsKey("targetZone") ? Boolean.FALSE : null;
+        }
+        return "Done".equals(String.valueOf(right)) ? Boolean.TRUE : null;
+    }
+
+    /**
+     * {min, max} of a pick. {@code emptyOk} is XMage's own word on whether no further pick is a valid answer: a
+     * target cast with a spell is not "required" for a human player in XMage (so that the cast can be backed out of),
+     * which alone would make Lightning Bolt's target look optional.
+     */
+    static int[] pickLimits(int[] counter, boolean required, int offered, Boolean emptyOk) {
         int max = 1;
         int min = required ? 1 : 0;
+        if (emptyOk != null) {
+            min = emptyOk ? 0 : 1;
+        }
         if (counter != null) {
             int selected = counter[0];
             if (counter[1] < 0) {
@@ -516,6 +778,11 @@ public final class Prompts {
             }
             if (counter[2] >= 0) {
                 min = Math.max(0, counter[2] - selected);
+                if (Boolean.FALSE.equals(emptyOk)) {
+                    min = Math.max(1, min);
+                } else if (Boolean.TRUE.equals(emptyOk)) {
+                    min = 0;
+                }
             }
         }
         max = Math.max(1, Math.min(max, Math.max(1, offered)));
@@ -557,6 +824,12 @@ public final class Prompts {
         if (ep.method() == ClientCallbackMethod.GAME_SELECT) {
             sb.append(sorted(ep.optionIds("possibleAttackers"))).append(sorted(ep.optionIds("possibleBlockers"))).append('|');
             sb.append(viewDigest(ep.view()));
+        }
+        if (ep.method() == ClientCallbackMethod.GAME_TARGET) {
+            // Several triggers of one kind (Blood Artist's, one per death) ask the very same "Select a player" in a
+            // row; each new one comes after the previous trigger went on the stack, so the game around it tells a new
+            // question from the same one asked again after a refused answer.
+            sb.append('|').append(viewDigest(ep.view()));
         }
         if (ep.abilities() != null) {
             sb.append(sorted(ep.abilities().keySet()));
@@ -605,23 +878,25 @@ public final class Prompts {
 
     /**
      * Who can be attacked: XMage names the defenders only per attacker, after it is chosen, so
-     * this lists every other player still in the game and their planeswalkers and battles.
+     * this lists every other player still in the game, their planeswalkers, and every battle the
+     * seat does not protect (CR 506.2: a battle's own controller may attack it, its protector may not).
      */
-    private static JsonArray defenders(Table t, GameView gv, SeatMeta me) {
+    static JsonArray defenders(Table t, GameView gv, SeatMeta me) {
         JsonArray a = new JsonArray();
         if (gv == null) {
             return a;
         }
         for (PlayerView p : gv.getPlayers()) {
-            if (me != null && p.getPlayerId().equals(me.playerId) || p.hasLeft()) {
+            if (p.hasLeft()) {
                 continue;
             }
+            boolean mine = me != null && p.getPlayerId().equals(me.playerId);
             String seat = t.seatOfPlayer(p.getPlayerId());
-            if (seat != null) {
+            if (seat != null && !mine) {
                 a.add(seat);
             }
             for (PermanentView perm : p.getBattlefield().values()) {
-                if (perm.isPlaneswalker() || perm.isBattle()) {
+                if (perm.isBattle() ? !protects(t, gv, me, perm, p) : perm.isPlaneswalker() && !mine) {
                     a.add(perm.getId().toString());
                 }
             }
@@ -629,15 +904,50 @@ public final class Prompts {
         return a;
     }
 
+    /**
+     * Whether this seat protects the battle, controlled by {@code controller}. The protector comes from the game log;
+     * before the log names one, a Siege's protector is an opponent of its controller: the only one with two players,
+     * and with more anyone but the controller, so every other seat counts (XMage still refuses a wrong attack, and
+     * the prompt then comes back with an error).
+     */
+    static boolean protects(Table t, GameView gv, SeatMeta me, PermanentView battle, PlayerView controller) {
+        if (me == null) {
+            return false;
+        }
+        String known = t.battleProtectors.get(Texts.nameKey(nullToEmpty(battle.getName())));
+        if (known != null) {
+            return known.equals(me.id);
+        }
+        if (controller.getPlayerId().equals(me.playerId)) {
+            return false;
+        }
+        long playing = gv.getPlayers().stream().filter(x -> !x.hasLeft()).count();
+        return playing <= 2;
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
     /** Creatures attacking this seat or its permanents. */
-    private static JsonArray attackersOf(GameView gv, SeatMeta me) {
+    static JsonArray attackersOf(Table t, GameView gv, SeatMeta me) {
         JsonArray a = new JsonArray();
         if (gv == null || me == null) {
             return a;
         }
-        Set<UUID> mine = myPermanents(gv, me.playerId);
+        // What this seat defends: itself, its planeswalkers, and the battles it protects (on anyone's battlefield);
+        // not a battle it controls but someone else protects.
+        Set<UUID> defended = new HashSet<>();
+        for (PlayerView p : gv.getPlayers()) {
+            boolean mine = p.getPlayerId().equals(me.playerId);
+            for (PermanentView perm : p.getBattlefield().values()) {
+                if (perm.isBattle() ? protects(t, gv, me, perm, p) : mine) {
+                    defended.add(perm.getId());
+                }
+            }
+        }
         for (CombatGroupView g : gv.getCombat()) {
-            if (g.getDefenderId() != null && (g.getDefenderId().equals(me.playerId) || mine.contains(g.getDefenderId()))) {
+            if (g.getDefenderId() != null && (g.getDefenderId().equals(me.playerId) || defended.contains(g.getDefenderId()))) {
                 for (UUID attacker : g.getAttackers().keySet()) {
                     a.add(attacker.toString());
                 }
@@ -660,6 +970,233 @@ public final class Prompts {
         mage.players.PlayableObjectStats stats = gv.getCanPlayObjects().getStats(id);
         return stats != null && stats.getPlayableAbilityNames().stream()
                 .anyMatch(n -> Texts.isManaAbility(n) && Texts.manaAbilityCanPay(n, cost));
+    }
+
+    /**
+     * A source auto-pay may use: one of its playable mana abilities costs nothing but tapping or untapping ("{T}: Add
+     * {G}.", Sol Ring). Not a Treasure (it is sacrificed), not a Signet (it costs mana), not anything paying life.
+     */
+    static boolean isFreeManaSource(GameView gv, UUID id) {
+        mage.players.PlayableObjectStats stats = gv.getCanPlayObjects() == null ? null : gv.getCanPlayObjects().getStats(id);
+        return stats != null && stats.getPlayableAbilityNames().stream().anyMatch(Prompts::isTapOnlyManaAbility);
+    }
+
+    static boolean isTapOnlyManaAbility(String name) {
+        if (!isManaAbility(name)) {
+            return false;
+        }
+        String plain = Texts.plain(name);
+        int colon = plain.indexOf(':');
+        return colon > 0 && plain.substring(0, colon).replace("{T}", "").replace("{Q}", "").replaceAll("[\\s,]", "").isEmpty();
+    }
+
+    /** One source's mana for the cover check: how many mana it makes at once, and of which letters it can be. */
+    record ManaUnit(int amount, Set<Character> letters) {
+    }
+
+    /** What a tap-only mana ability makes: "Add {C}{C}" is two of C, "Add {R} or {G}" one of R or G, "any color" one of WUBRG. */
+    static ManaUnit made(String abilityName) {
+        String text = Texts.plain(abilityName);
+        int add = text.toLowerCase(java.util.Locale.ROOT).lastIndexOf("add");
+        String made = add < 0 ? text : text.substring(add);
+        Set<Character> letters = new java.util.TreeSet<>();
+        if (made.toLowerCase(java.util.Locale.ROOT).contains("any color") || made.toLowerCase(java.util.Locale.ROOT).contains("any colour")) {
+            letters.addAll(List.of('W', 'U', 'B', 'R', 'G'));
+            return new ManaUnit(1, letters);
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{([WUBRGC])}").matcher(made);
+        int count = 0;
+        while (m.find()) {
+            letters.add(m.group(1).charAt(0));
+            count++;
+        }
+        boolean or = made.contains(" or ") || made.contains(",");
+        return new ManaUnit(letters.isEmpty() ? 0 : or ? 1 : count, letters);
+    }
+
+    /**
+     * Whether the free sources (see {@link #isFreeManaSource}) and the mana pool can pay the whole of what is left of
+     * a cost such as "{2}{R}{R}". Cautious: a cost with X, hybrid, Phyrexian or snow symbols is never "covered".
+     */
+    static boolean freeSourcesCover(String cost, Map<Character, Integer> pool, List<ManaUnit> sources) {
+        if (cost == null || cost.isBlank()) {
+            return false;
+        }
+        java.util.regex.Matcher sym = java.util.regex.Pattern.compile("\\{([^}]+)}").matcher(cost);
+        int generic = 0;
+        List<Character> coloured = new ArrayList<>();
+        while (sym.find()) {
+            String x = sym.group(1);
+            if (x.matches("[0-9]+")) {
+                generic += Integer.parseInt(x);
+            } else if (x.matches("[WUBRGC]")) {
+                coloured.add(x.charAt(0));
+            } else {
+                return false;
+            }
+        }
+        Map<Character, Integer> left = new HashMap<>(pool);
+        List<int[]> units = new ArrayList<>();      // per source: amount left
+        for (ManaUnit u : sources) {
+            units.add(new int[]{u.amount()});
+        }
+        // Coloured symbols first, the colour fewest sources make first; each from the pool, else from the source
+        // that makes the fewest colours.
+        coloured.sort(java.util.Comparator.comparingLong(c -> sources.stream().filter(u -> u.letters().contains(c)).count()));
+        for (char c : coloured) {
+            if (left.getOrDefault(c, 0) > 0) {
+                left.merge(c, -1, Integer::sum);
+                continue;
+            }
+            int best = -1;
+            for (int i = 0; i < sources.size(); i++) {
+                if (units.get(i)[0] > 0 && sources.get(i).letters().contains(c)
+                        && (best < 0 || sources.get(i).letters().size() < sources.get(best).letters().size())) {
+                    best = i;
+                }
+            }
+            if (best < 0) {
+                return false;
+            }
+            units.get(best)[0]--;
+        }
+        int rest = left.values().stream().mapToInt(Integer::intValue).sum();
+        for (int[] u : units) {
+            rest += u[0];
+        }
+        return rest >= generic;
+    }
+
+    /** Whether a payment that just opened is paid by the bridge: the seat allows it, it is the seat's own cast, and free sources cover it. */
+    static boolean paysWithoutAsking(boolean seatAllows, boolean ownCast, boolean freeSourcesCover) {
+        return seatAllows && ownCast && freeSourcesCover;
+    }
+
+    /**
+     * Whether a payment in progress is still the bridge's to make at the next payment question. One the bridge
+     * started by itself ({@link #paysWithoutAsking}) goes on only while the seat's switch is on and the seat is
+     * casting or activating: a flag left over from an earlier cast pays nothing. One the player asked for (a mana
+     * answer with done, "pay the rest") goes on whatever the switch says.
+     */
+    static boolean goesOnPaying(boolean paying, boolean askedByPlayer, boolean seatAllows, boolean ownCast) {
+        return paying && (askedByPlayer || (seatAllows && ownCast));
+    }
+
+    /**
+     * The view a play (an act) is checked against: the seat's newest one when it says what can be played, else the
+     * one the prompt came with. An undo changes what can be played without the engine asking again.
+     */
+    static GameView playView(GameView asked, GameView latest) {
+        if (latest != null && latest.getCanPlayObjects() != null) {
+            return latest;
+        }
+        return asked != null ? asked : latest;
+    }
+
+    /**
+     * The prompt a seat has after a message from it failed in the bridge: the one open now; or, when the failed
+     * handler had already closed the one it was answering and the engine has asked nothing since, that one again
+     * (the engine still waits for its answer and would never ask twice).
+     */
+    static Open openAfterFailure(Open before, Open now, boolean engineAsking) {
+        if (now != null) {
+            return now;
+        }
+        return engineAsking ? null : before;
+    }
+
+    /**
+     * What is wrong with a "distribute" answer, as a sentence for the player; null when it fits the numbers the prompt
+     * carried ({@link #distributeLimits}: a least and a most per row, a range for the sum). A row left out counts 0.
+     */
+    static String distributeProblem(JsonObject prompt, List<String> keys, JsonObject amounts) {
+        if (amounts == null) {
+            return "The amounts are missing.";
+        }
+        for (String key : amounts.keySet()) {
+            if (!keys.contains(key)) {
+                return "One of the amounts is for something that is not part of this choice.";
+            }
+        }
+        JsonArray limits = prompt.has("limits") && prompt.get("limits").isJsonArray() ? prompt.getAsJsonArray("limits") : null;
+        long sum = 0;
+        for (int i = 0; i < keys.size(); i++) {
+            long value = 0;
+            if (amounts.has(keys.get(i))) {
+                com.google.gson.JsonElement e = amounts.get(keys.get(i));
+                if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) {
+                    return "Every amount must be a whole number.";
+                }
+                java.math.BigDecimal n;
+                try {
+                    n = e.getAsBigDecimal();
+                } catch (NumberFormatException ex) {
+                    return "Every amount must be a whole number.";
+                }
+                if (n.stripTrailingZeros().scale() > 0 || n.abs().compareTo(java.math.BigDecimal.valueOf(1_000_000)) > 0) {
+                    return "Every amount must be a whole number.";
+                }
+                value = n.longValue();
+            }
+            int min = 0;
+            int max = Integer.MAX_VALUE;
+            if (limits != null && i < limits.size() && limits.get(i).isJsonObject()) {
+                JsonObject row = limits.get(i).getAsJsonObject();
+                min = row.has("min") ? row.get("min").getAsInt() : min;
+                max = row.has("max") ? row.get("max").getAsInt() : max;
+            }
+            if (value < min || value > max) {
+                return max == Integer.MAX_VALUE ? "No amount may be less than " + min + "."
+                        : min == max ? "One of the amounts must be exactly " + min + "."
+                        : "One of the amounts is outside its limits (" + min + " to " + max + ").";
+            }
+            sum += value;
+        }
+        if (!prompt.has("total")) {
+            return null;
+        }
+        int total = prompt.get("total").getAsInt();
+        int totalMin = prompt.has("totalMin") ? prompt.get("totalMin").getAsInt() : total;
+        if (sum < totalMin || sum > total) {
+            return totalMin == total ? "The amounts must add up to " + total + ". They add up to " + sum + "."
+                    : "The amounts must add up to between " + totalMin + " and " + total + ". They add up to " + sum + ".";
+        }
+        return null;
+    }
+
+    /** The same for a mana prompt's game: the player's free sources on the battlefield and their pool. */
+    static boolean freeSourcesCover(GameView gv, String cost) {
+        if (gv == null || gv.getMyPlayer() == null || gv.getCanPlayObjects() == null) {
+            return false;
+        }
+        List<ManaUnit> sources = new ArrayList<>();
+        for (PermanentView perm : gv.getMyPlayer().getBattlefield().values()) {
+            mage.players.PlayableObjectStats stats = gv.getCanPlayObjects().getStats(perm.getId());
+            if (stats == null) {
+                continue;
+            }
+            int amount = 0;
+            Set<Character> letters = new java.util.TreeSet<>();
+            for (String name : stats.getPlayableAbilityNames()) {
+                if (isTapOnlyManaAbility(name)) {
+                    ManaUnit u = made(name);
+                    amount = Math.max(amount, u.amount());
+                    letters.addAll(u.letters());
+                }
+            }
+            if (amount > 0) {
+                sources.add(new ManaUnit(amount, letters));
+            }
+        }
+        ManaPoolView m = gv.getMyPlayer().getManaPool();
+        Map<Character, Integer> pool = new HashMap<>();
+        pool.put('W', m.getWhite());
+        pool.put('U', m.getBlue());
+        pool.put('B', m.getBlack());
+        pool.put('R', m.getRed());
+        pool.put('G', m.getGreen());
+        pool.put('C', m.getColorless());
+        return freeSourcesCover(cost, pool, sources);
     }
 
     /**
@@ -694,6 +1231,39 @@ public final class Prompts {
             }
         }
         return score + colours.size();
+    }
+
+    /**
+     * Which pool colour "pay the rest" spends next, of the colours a mana prompt offers:
+     * colourless first (it pays nothing but generic and {C}), then the others in the order
+     * given. XMage puts a clicked colour on a symbol of that colour before a generic part.
+     * Null when the pool offers nothing.
+     */
+    static String poolFirst(JsonArray pool) {
+        if (pool == null || pool.isEmpty()) {
+            return null;
+        }
+        for (com.google.gson.JsonElement e : pool) {
+            if (e.getAsString().equals("C")) {
+                return "C";
+            }
+        }
+        return pool.get(0).getAsString();
+    }
+
+    /**
+     * The one entry of XMage's "Choose spell or ability to play" picker when it has exactly one,
+     * else null. That picker (HumanPlayer.activateAbility) lists the playable abilities of the
+     * object just clicked and nothing else: no cancel entry, so with one entry the only answer
+     * XMage acts on is that entry. Pickers for modes and other questions are left alone.
+     */
+    static UUID onlyAbilityToPlay(EnginePrompt ep) {
+        if (ep.method() != ClientCallbackMethod.GAME_CHOOSE_ABILITY || ep.abilities() == null || ep.abilities().size() != 1
+                || !ep.text().startsWith("Choose spell or ability to play")) {
+            return null;
+        }
+        Map.Entry<UUID, String> only = ep.abilities().entrySet().iterator().next();
+        return Texts.plain(only.getValue()).equalsIgnoreCase("Cancel") ? null : only.getKey();
     }
 
     public static JsonObject nullPrompt() {

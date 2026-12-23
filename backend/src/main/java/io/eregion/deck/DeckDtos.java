@@ -296,6 +296,15 @@ public final class DeckDtos {
 			@NotNull @Size(min = 1, max = 1000, message = "a version needs at least one card") List<@Valid DeckCardInput> cards) {
 	}
 
+	// ---- unsaved edits ----
+
+	/** The unsaved edits to keep. baseVersion is the version they started from, left out while the deck has none. */
+	public record DraftRequest(@Min(1) Integer baseVersion, @NotNull @Size(max = 1000) List<@NotNull @Valid DeckCardInput> lines) {
+	}
+
+	public record DeckDraft(Integer baseVersion, List<DeckCardLine> lines, Instant updatedAt) {
+	}
+
 	public record NoteRequest(@Size(max = 200) String note) {
 	}
 

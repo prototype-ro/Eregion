@@ -12,6 +12,7 @@ import { fakeUser } from "./fakeUser";
 import * as fake from "./lobbyFake";
 import { storedLooks } from "./looks";
 import { resolvedUrls } from "./looksFake";
+import type { RuleLevel } from "./ruleLevel";
 
 // ---- Types, exactly as the document ----
 
@@ -34,7 +35,14 @@ export interface Lobby {
   game: { engine: string; room: string } | null;
   /** Set when the game ended: the winners' seat numbers (none = a draw). The lobby is closed by then. */
   result: { winners: number[]; finishedAt: string } | null;
+  /**
+   * How far players may act by hand at the table (manual mode): strict (the rules engine only), relaxed (allowed, the
+   * players whose things an action touches are asked) or free. Absent from an older API, which plays strict.
+   */
+  ruleLevel?: RuleLevel;
 }
+
+export { DEFAULT_RULE_LEVEL, RULE_LEVELS, ruleLevelOf, type RuleLevel } from "./ruleLevel";
 
 export interface LobbySeat {
   /** 0-based. */
@@ -50,6 +58,23 @@ export interface LobbySeat {
   sleeve: string | null;
   /** Playmat, 12:7 landscape image address; null = the plain table. */
   playmat: string | null;
+  /** Null while the seat has no deck; else whether the deck can be played at this table as it is saved now. */
+  deckPlayable: boolean | null;
+  /** Why not; empty when it can. Worked out on every read of an open lobby, so it can change while `version` stays. */
+  deckProblems: DeckProblem[];
+}
+
+/**
+ * One reason a seat's deck cannot be played at this table. The words come from the copy file (lobbyCopy.ts).
+ * Any format: gone, trashed, unsaved, empty. Commander: size (count cards, limit needed), no_commander,
+ * too_many_commanders (count, limit), commander_pair, not_a_commander, copies, copies_limited, color_identity, banned,
+ * not_legal. For the codes about named cards, count is how many there are and cards names the first few (at most 4).
+ */
+export interface DeckProblem {
+  code: string;
+  count: number | null;
+  limit: number | null;
+  cards: string[];
 }
 
 export interface DeckExport {
@@ -101,6 +126,8 @@ export interface LobbyClient {
   leave(code: string): Promise<void>;
   setSeat(code: string, body: { deckId?: string; ready?: boolean }): Promise<Lobby>;
   kick(code: string, userId: string): Promise<Lobby>;
+  /** Host only, open lobbies only: the table's rule level for actions by hand. */
+  setRules(code: string, ruleLevel: RuleLevel): Promise<Lobby>;
   start(code: string, body: { engine: string; room: string }): Promise<Lobby>;
   decks(code: string): Promise<DeckExport[]>;
   /** Fake only: someone else sits down, picks a deck and readies. A development aid, not a feature. */
@@ -149,6 +176,7 @@ const realClient: LobbyClient = {
   },
   setSeat: (code, body) => api<Lobby>(at(code, "/seat"), { method: "PUT", body }),
   kick: (code, userId) => api<Lobby>(at(code, "/kick"), { method: "POST", body: { userId } }),
+  setRules: (code, ruleLevel) => api<Lobby>(at(code, "/rules"), { method: "PUT", body: { ruleLevel } }),
   start: (code, body) => api<Lobby>(at(code, "/start"), { method: "POST", body }),
   decks: (code) => api<DeckExport[]>(at(code, "/decks")),
 };
@@ -216,6 +244,7 @@ const fakeClient: LobbyClient = {
   },
   setSeat: (code, body) => change((db, user) => fake.setSeat(db, user.id, code, body, fake.FAKE_DECKS, new Date())),
   kick: (code, userId) => change((db, user) => fake.kickSeat(db, user.id, code, userId, new Date())),
+  setRules: (code, ruleLevel) => change((db, user) => fake.setRules(db, user.id, code, ruleLevel, new Date())),
   start: (code, body) => change((db, user) => fake.startLobby(db, user.id, code, body, new Date())),
   decks: (code) => run((db, user) => ({ value: fake.lobbyDecks(db, user.id, code, fake.FAKE_DECKS, lookOf) })),
   addSimulatedGuest: (code) =>

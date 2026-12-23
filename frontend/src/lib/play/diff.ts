@@ -57,7 +57,40 @@ export function matchMoves(before: Map<ObjectId, Placed>, after: Map<ObjectId, P
     const from = candidates?.shift();
     if (from) moves.set(id, from);
   }
+  // A card turned face down or face up. For a viewer who may not look at it, its id changes there and then
+  // ("Face-down ids" in docs/play/protocol.md): one object leaves the battlefield and another arrives in its place,
+  // and a hidden card has no name to pair them by. The snapshot says no more than that, so a permanent that left and
+  // one that arrived with the same player in the same step, either of them face down and hidden, are one card turned
+  // over. The one that lay in the same place is taken first.
+  const taken = new Set(moves.values());
+  const left: [ObjectId, Placed][] = [];
+  for (const [id, placed] of before) if (!after.has(id) && !taken.has(id) && placed.zone === "battlefield" && placed.object.kind !== "ability") left.push([id, placed]);
+  if (left.length > 0) {
+    for (const [id, placed] of after) {
+      if (before.has(id) || moves.has(id) || placed.zone !== "battlefield") continue;
+      const fits = (one: [ObjectId, Placed] | undefined): one is [ObjectId, Placed] => !!one && isTurnOver(one[1], placed);
+      const at = left.findIndex((one) => fits(one) && one[1].order === placed.order);
+      const pick = at >= 0 ? at : left.findIndex((one) => fits(one));
+      if (pick < 0) continue;
+      moves.set(id, left[pick][0]);
+      left.splice(pick, 1);
+    }
+  }
   return moves;
+}
+
+/** A face-down card this viewer may not look at: no name, no picture. */
+export const isHiddenFaceDown = (object: GameObject): boolean => object.faceDown && !object.name;
+
+/**
+ * Whether two battlefield entries of different ids can be one permanent turned over: with the same player, under the
+ * same controller, and at least one of them face down and hidden from this viewer.
+ */
+export function isTurnOver(was: Placed, now: Placed): boolean {
+  if (was.zone !== "battlefield" || now.zone !== "battlefield") return false;
+  if (was.seat !== now.seat || was.object.controller !== now.object.controller) return false;
+  if (was.object.kind === "ability" || now.object.kind === "ability") return false;
+  return isHiddenFaceDown(was.object) || isHiddenFaceDown(now.object);
 }
 
 export interface SeatChange {

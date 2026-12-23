@@ -14,10 +14,13 @@ const GROUPS: { title: string; sections: string[] }[] = [
   { title: "Coming and going", sections: ["reconnect", "leaving"] },
 ];
 
-/** Only the shortcuts the table has today. */
+/** Only the shortcuts the table has today. The steps of a turn pass by themselves: there are no keys for them. */
 const SHORTCUTS: { keys: string; does: string }[] = [
-  { keys: "Space", does: t("help.shortcut.pass") },
-  { keys: "Esc", does: "Close a card, a pile or the log" },
+  { keys: "Space", does: t("help.shortcut.main") },
+  { keys: "E", does: t("help.shortcut.endTurn") },
+  { keys: "H", does: t("help.shortcut.hold") },
+  { keys: "Enter", does: t("help.shortcut.confirmEnter") },
+  { keys: "Esc", does: t("help.shortcut.esc") },
 ];
 
 export default function PlayHelpPage() {

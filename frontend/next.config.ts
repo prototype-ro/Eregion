@@ -4,12 +4,15 @@ const dev = process.env.NODE_ENV !== "production";
 
 // What the browser may load. Scripts and styles need 'unsafe-inline' for the data Next puts in the page and
 // the theme script that runs before first paint. Development also needs eval and a socket for hot reload.
-// The play bridge is a WebSocket on another origin: the table may connect to it and nowhere else.
+// The play bridge is a WebSocket on another origin: the table may connect to it and nowhere else. Its address comes
+// from the API with each ticket when the bridge sits behind a Cloudflare quick tunnel, whose random name changes on
+// every restart, so any wss://*.trycloudflare.com is allowed too (the API only hands out addresses it checked).
 const bridge = (() => {
   try {
-    return process.env.NEXT_PUBLIC_PLAY_BRIDGE_URL ? ` ${new URL(process.env.NEXT_PUBLIC_PLAY_BRIDGE_URL).origin}` : "";
+    const built = process.env.NEXT_PUBLIC_PLAY_BRIDGE_URL ? ` ${new URL(process.env.NEXT_PUBLIC_PLAY_BRIDGE_URL).origin}` : "";
+    return `${built} wss://*.trycloudflare.com`;
   } catch {
-    return "";
+    return " wss://*.trycloudflare.com";
   }
 })();
 
@@ -17,10 +20,11 @@ const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://cards.scryfall.io",
+  // api.scryfall.com: cards with no custom art come as /cards/<set>/<number>?format=image, which redirects to cards.scryfall.io.
+  "img-src 'self' data: blob: https://cards.scryfall.io https://api.scryfall.com",
   "font-src 'self' data:",
   // Scryfall too: the deck page reads a commander's art pixels (lib/artColor.ts) to colour its graphs.
-  `connect-src 'self' https://cards.scryfall.io${bridge}${dev ? " ws: wss: blob:" : ""}`,
+  `connect-src 'self' https://cards.scryfall.io https://api.scryfall.com${bridge}${dev ? " ws: wss: blob:" : ""}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -50,7 +54,8 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   // Next blocks its development resources (hot reload, hydration) for any host but localhost, which leaves a page opened on 127.0.0.1
   // a static shell with no developer tools. Development only: it has no effect on a production build.
-  allowedDevOrigins: ["127.0.0.1"],
+  // *.trycloudflare.com: the free Cloudflare tunnel used to let friends reach this machine's development server for a game night.
+  allowedDevOrigins: ["127.0.0.1", "*.trycloudflare.com"],
   // A self-contained server for the Docker image. Vercel builds its own output, so it is left out there.
   output: process.env.VERCEL ? undefined : "standalone",
   images: {

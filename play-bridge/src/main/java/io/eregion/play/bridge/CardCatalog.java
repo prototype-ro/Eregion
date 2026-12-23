@@ -84,6 +84,52 @@ public final class CardCatalog {
         return p;
     }
 
+    private static final java.util.Map<String, Boolean> starPT = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Whether the card of that name has a printed power or toughness that is not a number
+     * ("*", "1+*"). XMage's card classes do not keep the "*": such a card is written as 0 with
+     * an ability that defines the value (a continuous effect in sublayer 7a, the
+     * characteristic-defining one), so that ability is what is looked for. False when XMage
+     * has no card of the name (a token, the back face of a double-faced card, "Morph: ...") or
+     * the card cannot be built here. Each name is worked out once.
+     */
+    public static boolean hasStarPT(String name) {
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        return starPT.computeIfAbsent(key(name), k -> {
+            try {
+                Printing p = byName(name);
+                ExpansionSet set = p == null ? null : Sets.findSet(p.setCode());
+                if (set == null) {
+                    return false;
+                }
+                for (ExpansionSet.SetCardInfo info : set.getSetCardInfo()) {
+                    if (info.getName().equals(p.name()) && info.getCardNumber().equals(p.number())) {
+                        Card card = CardImpl.createCard(info.getCardClass(),
+                                new CardSetInfo(info.getName(), set.getCode(), info.getCardNumber(), info.getRarity()));
+                        if (card == null || !key(card.getName()).equals(k)) {
+                            return false;                           // "Front // Back" matched by its front only
+                        }
+                        for (mage.abilities.Ability ability : card.getAbilities()) {
+                            for (mage.abilities.effects.Effect effect : ability.getEffects()) {
+                                if (effect instanceof mage.abilities.effects.ContinuousEffect ce
+                                        && ce.getSublayer() == mage.constants.SubLayer.CharacteristicDefining_7a) {
+                                    return true;
+                                }
+                            }
+                        }
+                        return false;
+                    }
+                }
+            } catch (Throwable t) {
+                // a card class that does not load here: unknown
+            }
+            return false;
+        });
+    }
+
     /**
      * Deck from the TSV that eregion_deck.sh prints (board, qty, name, ...): the commander board
      * goes to XMage's sideboard, main to the deck; other boards are ignored. Unknown names are

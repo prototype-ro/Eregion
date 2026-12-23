@@ -33,6 +33,22 @@ public interface LobbySource {
 
     void finished(String code, List<Integer> winnerSeats) throws IOException;
 
+    /**
+     * Social (rematch): asks the site for a new lobby with the same seats and the same decks, already started, and
+     * returns its code. A source that cannot make one says so.
+     */
+    default String rematch(String code) throws IOException {
+        throw new IOException("this lobby source cannot make a rematch");
+    }
+
+    /**
+     * Tells the site that the lobby's game has begun on this bridge, so that a later read of the lobby carries
+     * {@code gameBegunAt} and a room lost since is not dealt again (see LostGames). A site that does not know the call
+     * answers 404; that and any other failure is the caller's to ignore.
+     */
+    default void begun(String code) throws IOException {
+    }
+
     /** The API answered and said no (a 4xx): trying again will not help. */
     final class Refused extends IOException {
         public Refused(String message) {
@@ -89,6 +105,38 @@ public interface LobbySource {
             if (status / 100 != 2) {
                 throw new IOException("The Eregion API answered " + status + " to the result of lobby " + code);
             }
+        }
+
+        @Override
+        public void begun(String code) throws IOException {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(apiUrl + "/api/play/bridge/lobbies/" + enc(code) + "/begun"))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("X-Eregion-Bridge-Secret", secret)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{}")).build();
+            HttpResponse<String> res = send(req);
+            int status = res.statusCode();
+            if (status / 100 == 4 && status != 408 && status != 429) {
+                throw new Refused("The Eregion API answered " + status + " to the start of lobby " + code);
+            }
+            if (status / 100 != 2) {
+                throw new IOException("The Eregion API answered " + status + " to the start of lobby " + code);
+            }
+        }
+
+        @Override
+        public String rematch(String code) throws IOException {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(apiUrl + "/api/play/bridge/lobbies/" + enc(code) + "/rematch"))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("X-Eregion-Bridge-Secret", secret)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{}")).build();
+            HttpResponse<String> res = send(req);
+            if (res.statusCode() / 100 != 2) {
+                throw new IOException("The Eregion API answered " + res.statusCode() + " to the rematch of lobby " + code);
+            }
+            JsonObject answer = JsonParser.parseString(res.body()).getAsJsonObject();
+            return answer.get("code").getAsString();
         }
 
         private HttpResponse<String> send(HttpRequest req) throws IOException {
@@ -153,6 +201,21 @@ public interface LobbySource {
         @Override
         public void finished(String code, List<Integer> winnerSeats) {
             System.out.println("[dev] lobby " + code + " finished, winners (seat numbers) " + winnerSeats);
+        }
+
+        /** Social (rematch): the same lobby under a new code (dev-x becomes dev-x-r1, then dev-x-r2); a lobby file is copied. */
+        @Override
+        public String rematch(String code) throws IOException {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(.*)-r(\\d+)$").matcher(code);
+            String next = m.matches() ? m.group(1) + "-r" + (Integer.parseInt(m.group(2)) + 1) : code + "-r1";
+            String safe = code.replaceAll("[^A-Za-z0-9_-]", "_");
+            Path whole = dir.resolve(safe + ".json");
+            if (Files.isRegularFile(whole)) {
+                JsonObject lobby = JsonParser.parseString(Files.readString(whole)).getAsJsonObject();
+                lobby.addProperty("code", next);
+                Files.writeString(dir.resolve(next.replaceAll("[^A-Za-z0-9_-]", "_") + ".json"), lobby.toString());
+            }
+            return next;
         }
 
         /**

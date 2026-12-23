@@ -44,7 +44,7 @@ class BridgeServiceTest extends PostgresTest {
 	@BeforeAll
 	static void wireAll() {
 		LobbyServiceTest.wire();
-		service = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), new PlayTickets(TICKET_SECRET, "some-other-login-secret"));
+		service = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), new PlayTickets(TICKET_SECRET, "some-other-login-secret"), new io.eregion.deck.DeckRepository(jdbc, new org.springframework.jdbc.core.JdbcTemplate(dataSource)));
 	}
 
 	@BeforeEach
@@ -102,7 +102,7 @@ class BridgeServiceTest extends PostgresTest {
 	@Test
 	void withoutATicketSecretAskingForOneIs503() {
 		String code = table(true);
-		LobbyService off = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), PlayTickets.off());
+		LobbyService off = new LobbyService(new LobbyRepository(jdbc), new LookRepository(jdbc), PlayTickets.off(), new io.eregion.deck.DeckRepository(jdbc, new org.springframework.jdbc.core.JdbcTemplate(dataSource)));
 
 		assertThat(status(() -> inTx(() -> off.ticket(code, anna)))).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 	}
@@ -183,6 +183,34 @@ class BridgeServiceTest extends PostgresTest {
 		inTx(() -> service.leave(open, host));
 		// Closed because the host left: no result to record.
 		assertThat(status(() -> inTx(() -> service.finish(open, List.of(0))))).isEqualTo(HttpStatus.CONFLICT);
+	}
+
+	// ---- the game beginning ----
+
+	@Test
+	void theBridgeSaysTheGameBeganAndTheFirstTimeIsKept() {
+		String code = table(true);
+		assertThat(inTx(() -> service.bridgeLobby(code)).gameBegunAt()).isNull();
+		int before = inTx(() -> service.get(code, host)).version();
+
+		inTx(() -> { service.begun(code); return null; });
+		java.time.Instant first = inTx(() -> service.bridgeLobby(code)).gameBegunAt();
+		inTx(() -> { service.begun(code); return null; });
+
+		assertThat(first).isNotNull();
+		assertThat(inTx(() -> service.bridgeLobby(code)).gameBegunAt()).isEqualTo(first);
+		assertThat(inTx(() -> service.get(code, host)).version()).isEqualTo(before);
+	}
+
+	@Test
+	void onlyAGameInProgressCanBegin() {
+		String open = table(false);
+		String over = table(true);
+		inTx(() -> service.finish(over, List.of(0)));
+
+		assertThat(status(() -> inTx(() -> { service.begun(open); return null; }))).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(status(() -> inTx(() -> { service.begun(over); return null; }))).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(status(() -> inTx(() -> { service.begun("Zzzz2345"); return null; }))).isEqualTo(HttpStatus.NOT_FOUND);
 	}
 
 	// ---- players who leave a game in progress ----

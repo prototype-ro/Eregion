@@ -1,0 +1,294 @@
+/*
+ * Manual mode at the table (components/play/table/manual): the panels of a "By hand" menu, the status of an action
+ * at its card or in the band, the approval asked of a player, and the log's lines by hand. The table's own "Smoke":
+ * plain type on the world's shadow, hairlines, square corners. The world's light marks what can be pressed.
+ */
+
+/* ---- In a menu ---- */
+
+/* A group's heading inside a menu, over a hairline: "By hand", "Dice and coins". */
+.mn-group {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+  font-size: calc(var(--caps) * 0.92);
+  color: var(--w-accent);
+  opacity: 0.85;
+}
+.mn-group[data-first] {
+  margin-top: 0;
+  padding-top: 4px;
+  border-top: 0;
+}
+/* An entry that opens a panel: a small chevron of hairlines at its end. */
+.mn-more {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-left: auto;
+  border-top: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+  opacity: 0.5;
+  transform: rotate(45deg);
+}
+.play-cardmenu .mn-back {
+  gap: 8px;
+  color: var(--ink);
+  opacity: 0.62;
+}
+.play-cardmenu[data-panel] {
+  width: min(320px, calc(100vw - 16px));
+}
+
+.mn-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mn-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 4px 16px;
+  padding-top: 4px;
+}
+.mn-field {
+  display: flex;
+  min-width: 76px;
+  flex: 1 1 76px;
+  flex-direction: column;
+  gap: 2px;
+}
+.mn-field[data-wide] {
+  flex-basis: 100%;
+}
+.mn-label {
+  font-size: calc(var(--caps) * 0.9);
+  opacity: 0.55;
+}
+/* A field: a hairline under it, nothing else. Numbers in the data face. */
+.mn-input {
+  width: 100%;
+  height: var(--hit);
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 34%, transparent);
+  border-radius: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  background: transparent;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.mn-input::placeholder {
+  color: var(--ink);
+  opacity: 0.32;
+}
+.mn-input:focus {
+  border-bottom-color: var(--w-accent);
+  outline: none;
+}
+.play-table .play-cardmenu .mn-input:focus-visible {
+  outline: none;
+}
+.mn-number {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.mn-inline {
+  flex: 1;
+  min-width: 0;
+  height: var(--hit);
+  font-size: 14px;
+}
+.mn-list {
+  display: flex;
+  flex-direction: column;
+}
+.mn-line {
+  display: flex;
+  min-height: var(--hit);
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+}
+.mn-have {
+  min-width: 2.4ch;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  text-align: right;
+  opacity: 0.7;
+}
+.mn-life {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 2px 0 4px;
+}
+.mn-life-now {
+  font-size: 34px;
+}
+.mn-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+.play-act.mn-step {
+  font-size: 18px;
+  letter-spacing: 0;
+  opacity: 0.85;
+}
+.mn-step:hover,
+.mn-step:focus-visible {
+  color: var(--w-accent);
+}
+.mn-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+.mn-preset {
+  min-width: 0;
+}
+.mn-error {
+  padding-top: 6px;
+  color: var(--w-hot);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.mn-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+}
+
+/* ---- The status of an action ---- */
+
+/* K1 at its card: a square of the world's shadow hanging under the card, lit along its top by the world's light. */
+.mn-tab {
+  position: absolute;
+  z-index: 23;
+  max-width: 260px;
+  padding: 5px 10px 6px;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
+  background: rgba(var(--w-deep), 0.94);
+  box-shadow: inset 0 1px 0 var(--w-accent);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.mn-tab[data-bad] {
+  box-shadow: inset 0 1px 0 var(--w-hot);
+}
+.mn-tab .mn-what {
+  display: block;
+  font-size: calc(var(--caps) * 0.92);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+.mn-tab[data-bad] .mn-says {
+  color: color-mix(in srgb, var(--w-hot) 70%, var(--ink));
+}
+/* In the band, where it is about a player or its card is out of view: B1, lines on the world's smoke. */
+.mn-notes {
+  position: absolute;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+}
+.mn-note {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 22px;
+  font-size: 13px;
+  line-height: 1.35;
+  background: radial-gradient(farthest-side, rgba(var(--w-deep), 0.9) 0%, rgba(var(--w-deep), 0.76) 60%, rgba(var(--w-deep), 0) 100%);
+}
+.mn-note .mn-what {
+  flex: none;
+  font-size: calc(var(--caps) * 0.92);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+.mn-note[data-bad] .mn-says {
+  color: color-mix(in srgb, var(--w-hot) 70%, var(--ink));
+}
+.mn-note[data-status="asking"] .mn-says,
+.mn-tab[data-status="asking"] .mn-says {
+  color: var(--w-accent);
+}
+
+/* ---- The approval asked of this player ---- */
+
+/* At the card: a solid square of the world's shadow (no text over the cards under it), lit along its top. */
+.mn-approval {
+  position: absolute;
+  z-index: 24;
+  width: min(330px, calc(100vw - 20px));
+  padding: 12px 18px 8px;
+  background: rgba(var(--w-deep), 0.97);
+  box-shadow: inset 0 1px 0 var(--w-accent);
+}
+.mn-approval-who {
+  color: var(--w-accent);
+  opacity: 1;
+}
+.mn-approval-card {
+  outline: 1px solid var(--w-accent);
+  outline-offset: 3px;
+  position: absolute;
+  z-index: 22;
+  pointer-events: none;
+}
+.mn-docked {
+  padding: 10px 28px 18px;
+}
+.mn-docked[data-narrow] {
+  padding: 8px 12px 12px;
+  text-align: center;
+}
+.mn-docked[data-narrow] .pa-answers {
+  justify-content: center;
+}
+
+/* ---- The log ---- */
+
+/* A line done by hand: a hairline of the world's light before it, and the words "by hand". */
+.mn-log-line {
+  padding-left: 9px;
+  box-shadow: inset 1px 0 0 var(--w-accent);
+}
+.mn-log-tag {
+  margin-right: 0.6em;
+  color: var(--w-accent);
+  font-size: calc(var(--caps) * 0.9);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* ---- The control that opens the player's own menu ---- */
+
+.mn-open {
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mn-tab,
+  .mn-note {
+    animation: none;
+  }
+}
+
+/* Life steps gathered before they go as one change. */
+.mn-life-pending {
+  color: var(--w-accent);
+  font-size: 0.6em;
+}
