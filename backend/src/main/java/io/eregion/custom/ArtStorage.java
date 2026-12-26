@@ -74,6 +74,46 @@ public class ArtStorage {
 		return inRow;
 	}
 
+	/**
+	 * Why an image can or cannot be read, for the operator: where its row says it is, and what the bucket answers.
+	 * Never the bytes, never a key or a secret.
+	 */
+	public java.util.Map<String, Object> diagnose(UUID id) {
+		var out = new java.util.LinkedHashMap<String, Object>();
+		out.put("bucketConfigured", bucket != null);
+		for (String table : TABLES) {
+			jdbc.sql("SELECT stored_in, size_bytes, data IS NOT NULL AS in_row, created_at FROM " + table + " WHERE id = :id").param("id", id)
+					.query((rs, n) -> {
+						out.put("table", table);
+						out.put("storedIn", rs.getString("stored_in"));
+						out.put("sizeBytes", rs.getLong("size_bytes"));
+						out.put("bytesInRow", rs.getBoolean("in_row"));
+						out.put("createdAt", String.valueOf(rs.getObject("created_at")));
+						return 1;
+					}).optional();
+		}
+		for (String table : TABLES) {
+			out.put(table + ".byStore", jdbc.sql("SELECT stored_in || ':' || count(*) FROM " + table + " GROUP BY stored_in ORDER BY 1").query(String.class).list());
+		}
+		out.put("garbageWaiting", jdbc.sql("SELECT count(*) FROM art_garbage").query(Long.class).single());
+		if (bucket != null) {
+			try {
+				out.put("bucketBytes", bucket.get(id).length);
+				out.put("bucketRead", "ok");
+			}
+			catch (RuntimeException ex) {
+				out.put("bucketRead", "failed");
+				out.put("errorClass", ex.getClass().getName());
+				String message = String.valueOf(ex.getMessage());
+				out.put("errorMessage", message.length() > 600 ? message.substring(0, 600) : message);
+				if (ex.getCause() != null) {
+					out.put("cause", ex.getCause().getClass().getName() + ": " + String.valueOf(ex.getCause().getMessage()));
+				}
+			}
+		}
+		return out;
+	}
+
 	@Scheduled(initialDelayString = "${eregion.art.move-initial-delay-ms:120000}", fixedDelayString = "${eregion.art.move-every-ms:60000}")
 	public void scheduled() {
 		if (bucket == null) {
