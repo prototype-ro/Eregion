@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { FxEvents } from "@/lib/play/fx";
-import { viewOf, worldOf, type ViewKey } from "@/lib/play/worlds";
+import { viewOf, worldOf, type ViewKey, type World } from "@/lib/play/worlds";
 import { PaintedStage, type CardLook, type PaintedScene } from "./painted";
 import { wirePointer, type CanvasHandlers } from "./pointer";
 
@@ -10,7 +10,7 @@ import { wirePointer, type CanvasHandlers } from "./pointer";
  * The draw surface of the painted battlefield: one seat's table. A world or a view is a different painting with a
  * different camera, so changing either builds the stage again; everything else reaches the stage as a new scene.
  */
-export default function PaintedCanvas({ scene, world, view, handlers, events, look, onFail, onStage }: { scene: PaintedScene | null; world: string; view: ViewKey; handlers: CanvasHandlers; events?: FxEvents; look?: CardLook; /** The stage could not start (no WebGL): the table says so instead. */ onFail?: (error: unknown) => void; /** The stage, once made and when it goes: for what the table writes beside a card. */ onStage?: (stage: PaintedStage | null) => void }) {
+export default function PaintedCanvas({ scene, world, worldOverride, view, handlers, events, look, onFail, onStage }: { scene: PaintedScene | null; world: string; /** Development only (/dev/world-lab): a world that is not in WORLDS, drawn in place of the chosen one. A new object builds the stage again. */ worldOverride?: World; view: ViewKey; handlers: CanvasHandlers; events?: FxEvents; look?: CardLook; /** The stage could not start (no WebGL): the table says so instead. */ onFail?: (error: unknown) => void; /** The stage, once made and when it goes: for what the table writes beside a card. */ onStage?: (stage: PaintedStage | null) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<PaintedStage | null>(null);
   const live = useRef(handlers);
@@ -29,7 +29,7 @@ export default function PaintedCanvas({ scene, world, view, handlers, events, lo
   useEffect(() => {
     const box = host.current;
     if (!box) return;
-    const chosen = worldOf(world);
+    const chosen = worldOverride ?? worldOf(world);
     // Arrows at a player end at that player's name: under it in the top band, above the player's own corner.
     const seatPoint = (seat: string) => {
       const plate = box.parentElement?.querySelector<HTMLElement>(`[data-seat="${CSS.escape(seat)}"]`);
@@ -66,7 +66,7 @@ export default function PaintedCanvas({ scene, world, view, handlers, events, lo
       told.current?.(null);
       made.dispose();
     };
-  }, [world, view]);
+  }, [world, view, worldOverride]);
 
   useEffect(() => {
     if (scene) stage.current?.setScene(scene);

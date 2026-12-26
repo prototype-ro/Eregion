@@ -5,6 +5,7 @@
  */
 
 import type { ObjectId } from "@/lib/play/protocol";
+import { samePile, type PileAt } from "@/lib/play/zonePiles";
 import type { StageHit } from "./stage";
 
 export interface CanvasHandlers {
@@ -15,6 +16,11 @@ export interface CanvasHandlers {
   onInspect: (id: ObjectId) => void;
   /** A right click or a long press on a card: its menu, at that point of the window. */
   onMenu?: (id: ObjectId, clientX: number, clientY: number) => void;
+  /**
+   * The pile under the pointer (graveyard, exile, command zone, library) and where its name goes, or null. With a
+   * mouse: while it is over the pile. With a finger: from the press until a little after it lifts.
+   */
+  onPile?: (pile: PileAt | null) => void;
   /** Whether tapping this does something, for the cursor. */
   isActive: (hit: StageHit) => boolean;
   /** Whether a drag that starts on this card carries the card (to play it) instead of looking around. */
@@ -26,6 +32,8 @@ export interface CanvasHandlers {
 /** What a drawing of the table must answer for the pointer. */
 export interface PointerStage {
   hit(px: number, py: number): StageHit;
+  /** The pile under a pixel, for its floating name (lib/play/zonePiles.ts). */
+  pileAt?(px: number, py: number): PileAt | null;
   drag(dx: number, dy: number): void;
   zoom(factor: number): void;
   resetView(): void;
@@ -33,6 +41,8 @@ export interface PointerStage {
 
 const LONG_PRESS_MS = 420;
 const SLOP = 10;
+/** A pile's name stays this long after the finger that asked for it lifts. */
+const PILE_LINGER_MS = 1800;
 
 /** Listens on the surface. Returns the function that stops listening. */
 export function wirePointer(element: HTMLElement, stage: () => PointerStage | null, handlers: () => CanvasHandlers): () => void {
@@ -49,6 +59,20 @@ export function wirePointer(element: HTMLElement, stage: () => PointerStage | nu
     if (id === hovered) return;
     hovered = id;
     handlers().onHover(id);
+  };
+  // The pile under the pointer: told only when it changes, so resting on a pile says nothing more.
+  let pile: PileAt | null = null;
+  let pileTimer: ReturnType<typeof setTimeout> | null = null;
+  const overPile = (next: PileAt | null) => {
+    if (pileTimer) clearTimeout(pileTimer);
+    pileTimer = null;
+    if (samePile(pile, next)) return;
+    pile = next;
+    handlers().onPile?.(next);
+  };
+  const pileUnder = (event: PointerEvent): PileAt | null => {
+    const rect = element.getBoundingClientRect();
+    return stage()?.pileAt?.(event.clientX - rect.left, event.clientY - rect.top) ?? null;
   };
   // Fingers on the surface, for a pinch.
   const touches = new Map<number, { x: number; y: number }>();
@@ -93,6 +117,7 @@ export function wirePointer(element: HTMLElement, stage: () => PointerStage | nu
       if (!last) return;
       const hit = at(last);
       hover(hit.kind === "object" ? hit.id : null);
+      overPile(pileUnder(last));
       element.style.cursor = handlers().isActive(hit) ? "pointer" : "default";
     });
   };
@@ -113,6 +138,8 @@ export function wirePointer(element: HTMLElement, stage: () => PointerStage | nu
     const under = at(event);
     if (under.kind === "object" && handlers().carries?.(under.id)) (start as { card?: ObjectId }).card = under.id;
     if (event.pointerType !== "mouse") {
+      // A finger has no hover: pressing a pile names it, and the name outlasts the press a little.
+      overPile(pileUnder(event));
       const hit = at(event);
       if (hit.kind === "object") {
         start.timer = setTimeout(() => {
@@ -129,6 +156,10 @@ export function wirePointer(element: HTMLElement, stage: () => PointerStage | nu
     pinch = 0;
     const start = down;
     down = null;
+    if (event.pointerType !== "mouse" && pile) {
+      if (pileTimer) clearTimeout(pileTimer);
+      pileTimer = setTimeout(() => overPile(null), PILE_LINGER_MS);
+    }
     if (!start || start.id !== event.pointerId) return;
     if (start.timer) clearTimeout(start.timer);
     if (start.card && start.carrying) return handlers().onCarry?.(start.card, "drop", event.clientX, event.clientY);
@@ -141,15 +172,18 @@ export function wirePointer(element: HTMLElement, stage: () => PointerStage | nu
     down = null;
     touches.clear();
     pinch = 0;
+    overPile(null);
   };
   const wheel = (event: WheelEvent) => {
     event.preventDefault();
     stage()?.zoom(Math.exp(Math.max(-60, Math.min(60, event.deltaY)) * 0.0022));
   };
   const again = () => stage()?.resetView();
-  const leave = () => {
+  const leave = (event: PointerEvent) => {
     last = null;
     hover(null);
+    // A finger lifting leaves the surface too: the name it asked for stays its little while (release).
+    if (event.pointerType === "mouse") overPile(null);
   };
   // The browser's own menu never opens on the table. A right click on a card opens the card's menu; Ctrl and a click
   // on a Mac also arrive here, and that is a cast that holds priority, so it is left to the tap.

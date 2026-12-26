@@ -16,6 +16,7 @@ import { emptyReflow, holdsDone, planReflow, remember, type ReflowState } from "
 import { planHand } from "@/lib/play/layout";
 import type { GameObject, ObjectId, SeatId, TableState } from "@/lib/play/protocol";
 import { showsOwnHand, type TableView } from "@/lib/play/views";
+import { PILE_KINDS, pileCount, pileNamed, pileUnder, type PileAt, type PileBox } from "@/lib/play/zonePiles";
 import { attackRow, CARD_RATIO, FIELD_W, MAT_D, MAT_W, matToTable, PILE_S, planMat, seatSpots, seatTurn, seatViewBox, tableRadius, tableToMat, type MatPlan, type SeatSpot, type ZoneKey } from "@/lib/play/tableWorld";
 import { ACCENT_TINT, dressFace, INK, TextureBank } from "./textures";
 
@@ -76,6 +77,11 @@ export interface StageScene {
   mats: boolean;
   /** The printed names of the zones. */
   zoneNames: Record<ZoneKey, string>;
+  /**
+   * The printed outline and name of the four piles (command zone, library, graveyard, exile). Off (the player's
+   * default, worlds.ts) only the cards lie on the mat. Absent means shown.
+   */
+  zoneFrames?: boolean;
 }
 
 export type StageHit = { kind: "object"; id: ObjectId } | { kind: "seat"; index: number } | { kind: "none" };
@@ -248,6 +254,9 @@ interface ZoneMark {
   line: THREE.LineLoop<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   label: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   target: number;
+  /** One of the four piles' marks, and whether the player has the piles' frames off. */
+  pile: boolean;
+  hidden: boolean;
 }
 
 export class TableStage {
@@ -1051,11 +1060,12 @@ export class TableStage {
           label.quaternion.copy(quat);
           label.scale.set(width, width / aspect, 1);
           label.renderOrder = 1;
-          mark = { line, label, target: 1 };
+          mark = { line, label, target: 1, pile, hidden: false };
           this.zoneMarks.set(key, mark);
           this.marks.add(line, label);
         }
         mark.target = zone.filled ? 0 : 1;
+        mark.hidden = mark.pile && scene.zoneFrames === false;
       }
     }
   }
@@ -1293,14 +1303,15 @@ export class TableStage {
     for (const mark of this.zoneMarks.values()) {
       const line = mark.line.material;
       const label = mark.label.material;
-      const lineTo = 0.1 + 0.12 * mark.target;
-      const labelTo = 0.5 * mark.target;
+      const lineTo = mark.hidden ? 0 : 0.1 + 0.12 * mark.target;
+      const labelTo = mark.hidden ? 0 : 0.5 * mark.target;
       if (Math.abs(label.opacity - labelTo) > 0.01 || Math.abs(line.opacity - lineTo) > 0.01) {
         label.opacity += (labelTo - label.opacity) * quick;
         line.opacity += (lineTo - line.opacity) * quick;
         moving = true;
       }
       mark.label.visible = label.opacity > 0.02;
+      mark.line.visible = line.opacity > 0.02;
     }
 
     for (const layer of this.layers) if (layer.tick(dt)) moving = true;
@@ -1325,6 +1336,41 @@ export class TableStage {
     if (reach <= 0) return { kind: "none" };
     const on = tableToMat(this.spots, ray.origin.x + ray.direction.x * reach, ray.origin.z + ray.direction.z * reach);
     return on ? { kind: "seat", index: on.index } : { kind: "none" };
+  }
+
+  /**
+   * The pile under a pixel (any seat's graveyard, exile, command zone or library), with the screen point its name is
+   * written above: the top of the pile as the screen shows it. Null over an empty pile that has no frame.
+   */
+  pileAt(px: number, py: number): PileAt | null {
+    const scene = this.scene;
+    if (!scene || this.disposed) return null;
+    this.raycaster.setFromCamera(new THREE.Vector2((px / this.width) * 2 - 1, -(py / this.height) * 2 + 1), this.camera);
+    const ray = this.raycaster.ray;
+    if (Math.abs(ray.direction.y) < 1e-6) return null;
+    const reach = (GROUND - ray.origin.y) / ray.direction.y;
+    if (reach <= 0) return null;
+    const on = tableToMat(this.spots, ray.origin.x + ray.direction.x * reach, ray.origin.z + ray.direction.z * reach);
+    const plan = on && this.plans.get(on.index);
+    const seat = on && scene.state.seats[on.index];
+    const spot = on && this.spots.find((each) => each.index === on.index);
+    if (!on || !plan || !seat || !spot) return null;
+    const framed = scene.zoneFrames !== false;
+    const boxes: PileBox[] = PILE_KINDS.filter((kind) => pileNamed(pileCount(seat, kind), framed)).map((kind) => {
+      const place = plan.piles[kind];
+      return { kind, x: place.u, z: place.v, w: place.s + (kind === "command" ? 0.42 * Math.max(0, seat.command.length - 1) : 0), d: place.s * CARD_RATIO };
+    });
+    const kind = pileUnder(boxes, on.u, on.v, 0.06);
+    const box = kind && boxes.find((each) => each.kind === kind);
+    if (!box) return null;
+    // The mats are turned every way: the name goes above whichever corner is highest on the screen, over the middle.
+    let top = Infinity;
+    for (const [du, dv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const corner = matToTable(spot, box.x + (du * box.w) / 2, box.z + (dv * box.d) / 2);
+      top = Math.min(top, this.screen(new THREE.Vector3(corner.x, GROUND + 0.05, corner.z)).y);
+    }
+    const middle = matToTable(spot, box.x, box.z);
+    return { seat: seat.id, kind: box.kind, x: Math.round(this.screen(new THREE.Vector3(middle.x, GROUND + 0.05, middle.z)).x), y: Math.round(top) };
   }
 
   /** Where an object is drawn, in pixels. For tools that drive the table from outside (tests, a screen reader's helper). */

@@ -245,7 +245,7 @@ test("settings come back as stored, and anything unknown falls back to the defau
   assert.deepEqual(loadSettings(null), DEFAULT_SETTINGS);
   assert.deepEqual(loadSettings("not json"), DEFAULT_SETTINGS);
   assert.deepEqual(loadSettings("[1,2]"), DEFAULT_SETTINGS);
-  const mine = { world: "drevan", view: "across" as const, layout: "split", cardSize: 0.7, cardLight: 0.4, cardShadow: 0.25, cardGloss: 0.1, cardBrightness: 1.2, cardAmbient: 0.3, zoneFrames: false, tokenStacks: "all" as const, darkColour: "mix" as const };
+  const mine = { world: "drevan", view: "across" as const, layout: "split", cardSize: 0.7, cardLight: 0.4, cardShadow: 0.25, cardGloss: 0.1, cardBrightness: 1.2, cardAmbient: 0.3, zoneFrames: true, zoneLabels: false, tokenStacks: "all" as const, darkColour: "mix" as const };
   assert.deepEqual(loadSettings(storeSettings(mine)), mine);
   assert.deepEqual(loadSettings(JSON.stringify({ world: "atlantis", view: "below", layout: 3, cardSize: 9 })), { ...DEFAULT_SETTINGS, cardSize: CARD_SIZE_MAX });
   assert.equal(loadSettings(JSON.stringify({ cardSize: 0.1 })).cardSize, CARD_SIZE_MIN);
@@ -288,11 +288,22 @@ test("card size steps stay in range, and choices go round", () => {
   assert.equal(nextKey(LAYOUTS, "unknown"), "right");
 });
 
-test("zone frames are on by default, also for settings saved before the switch, and an off is kept", () => {
-  assert.equal(DEFAULT_SETTINGS.zoneFrames, true);
-  assert.equal(loadSettings(JSON.stringify({ world: "drevan", view: "above", layout: "split", cardSize: 0.8 })).zoneFrames, true);
-  assert.equal(loadSettings(JSON.stringify({ zoneFrames: "no" })).zoneFrames, true);
+test("zone frames are off by default, a choice made since is kept, and a save from when they were on by default is not a choice", () => {
+  assert.equal(DEFAULT_SETTINGS.zoneFrames, false);
+  assert.equal(loadSettings(JSON.stringify({ world: "drevan", view: "above", layout: "split", cardSize: 0.8 })).zoneFrames, false);
+  assert.equal(loadSettings(JSON.stringify({ zoneFrames: "yes", zoneLabels: true })).zoneFrames, false);
+  // Chosen on, and chosen off: both come back.
+  assert.equal(loadSettings(storeSettings({ ...DEFAULT_SETTINGS, zoneFrames: true })).zoneFrames, true);
   assert.equal(loadSettings(storeSettings({ ...DEFAULT_SETTINGS, zoneFrames: false })).zoneFrames, false);
+  // Every save from before carried `zoneFrames: true`, chosen or not, and no `zoneLabels`: the new default applies.
+  assert.equal(loadSettings(JSON.stringify({ world: "drevan", zoneFrames: true, tokenStacks: "all" })).zoneFrames, false);
+});
+
+test("zone labels on hover are on by default, and an off is kept", () => {
+  assert.equal(DEFAULT_SETTINGS.zoneLabels, true);
+  assert.equal(loadSettings(JSON.stringify({ world: "drevan", zoneFrames: true })).zoneLabels, true);
+  assert.equal(loadSettings(JSON.stringify({ zoneLabels: "no" })).zoneLabels, true);
+  assert.equal(loadSettings(storeSettings({ ...DEFAULT_SETTINGS, zoneLabels: false })).zoneLabels, false);
 });
 
 test("dark magic's colour: green by default, the three choices kept, anything else green", () => {

@@ -447,8 +447,13 @@ export interface TableSettings {
   cardBrightness: number;
   /** Ambient light on the cards: lifts their dark parts toward the plain art, 0 none (the designed look) to 1 fully. */
   cardAmbient: number;
-  /** The iron frames around the four zone slots (exile, graveyard, library, command zone). On by default. */
+  /**
+   * The iron frames around the four zone slots (exile, graveyard, library, command zone). Off by default: only the
+   * cards lie on the ground, and an empty pile shows nothing.
+   */
   zoneFrames: boolean;
+  /** The name of a pile (and whose, and how many cards) written above it while the pointer is on it. On by default. */
+  zoneLabels: boolean;
   /** Identical tokens in one offset pile: the non-creature ones (the default), all of them, or none. */
   tokenStacks: "noncreature" | "all" | "spread";
   /** Effects: the colour of dark magic (the reworked dark spell): green (the default), violet, or green to violet. */
@@ -493,7 +498,8 @@ export const DEFAULT_SETTINGS: TableSettings = {
   cardGloss: CARD_LOOK.cardGloss.value,
   cardBrightness: CARD_LOOK.cardBrightness.value,
   cardAmbient: CARD_LOOK.cardAmbient.value,
-  zoneFrames: true,
+  zoneFrames: false,
+  zoneLabels: true,
   tokenStacks: "noncreature",
   darkColour: REWORK_DEFAULTS.darkColour,
 };
@@ -518,8 +524,10 @@ export function loadSettings(raw: string | null): TableSettings {
     cardGloss: clampLook("cardGloss", stored.cardGloss),
     cardBrightness: clampLook("cardBrightness", stored.cardBrightness),
     cardAmbient: clampLook("cardAmbient", stored.cardAmbient),
-    // Saved before the switch existed: frames on, as they were.
-    zoneFrames: typeof stored.zoneFrames === "boolean" ? stored.zoneFrames : DEFAULT_SETTINGS.zoneFrames,
+    // Frames were on by default once, and every save then wrote `zoneFrames: true` whether the player chose it or
+    // not. Such a save has no `zoneLabels` (it came with the new default): its frames are not a choice, so they are off.
+    zoneFrames: typeof stored.zoneFrames === "boolean" && typeof stored.zoneLabels === "boolean" ? stored.zoneFrames : DEFAULT_SETTINGS.zoneFrames,
+    zoneLabels: typeof stored.zoneLabels === "boolean" ? stored.zoneLabels : DEFAULT_SETTINGS.zoneLabels,
     tokenStacks: stored.tokenStacks === "all" || stored.tokenStacks === "spread" ? stored.tokenStacks : "noncreature",
     darkColour: DARK_COLOUR_KEYS.includes(stored.darkColour as DarkColour) ? (stored.darkColour as DarkColour) : DEFAULT_SETTINGS.darkColour,
   };

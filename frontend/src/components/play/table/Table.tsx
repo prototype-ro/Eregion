@@ -18,7 +18,7 @@ import { chooseKey, keepSelection, startSelection, togglePick, type Selection } 
 import { initialSession, sessionReducer } from "@/lib/play/session";
 import type { ZoneKey } from "@/lib/play/tableWorld";
 import { actionView, boardNews, cycleView, homeIndex, sameView, showsOwnHand, type TableView } from "@/lib/play/views";
-import { DEFAULT_SETTINGS, layoutOf, loadSettings, SETTINGS_KEY, storeSettings, worldOf, worldVars, type TableSettings } from "@/lib/play/worlds";
+import { DEFAULT_SETTINGS, layoutOf, loadSettings, SETTINGS_KEY, storeSettings, worldOf, worldVars, type TableSettings, type World } from "@/lib/play/worlds";
 import { CardMenu } from "./CardMenu";
 import { HoverPreview, InspectSheet, ZoneSheet } from "./CardPanel";
 import { GlBoundary, GlOff } from "./GlOff";
@@ -41,6 +41,7 @@ import { Mulligan } from "./Mulligan";
 import { StackColumn, StackSheet } from "./StackColumn";
 import type { StageArrow, StageHit, StageScene, StageUi, TableStage } from "./stage";
 import TableCanvas, { type CanvasHandlers } from "./TableCanvas";
+import { createPileStore, ZoneLabel } from "./ZoneLabel";
 // social: talk, pointers, spectators, rematch, summary (components/play/table/social)
 import { SocialLayer } from "./social/SocialLayer";
 import { TalkButton } from "./social/Talk";
@@ -174,7 +175,7 @@ const Log = memo(LogList);
 const Ask = memo(PromptBar);
 const Stack = memo(StackColumn);
 
-export default function Table({ createAdapter, exitHref, lookPanel, castHold = CHOSEN_HOLD, settingsPatch }: { createAdapter: () => EngineAdapter; exitHref: string; lookPanel?: (close: () => void) => React.ReactNode; /** How the card being cast is held (lib/play/castHold.ts): on the field, clear of the player's permanents, unless a lab says otherwise. */ castHold?: CastHoldOptions; /** A lab's own settings, laid over this device's and never stored. */ settingsPatch?: Partial<TableSettings> }) {
+export default function Table({ createAdapter, exitHref, lookPanel, castHold = CHOSEN_HOLD, settingsPatch, worldOverride }: { createAdapter: () => EngineAdapter; exitHref: string; lookPanel?: (close: () => void) => React.ReactNode; /** How the card being cast is held (lib/play/castHold.ts): on the field, clear of the player's permanents, unless a lab says otherwise. */ castHold?: CastHoldOptions; /** A lab's own settings, laid over this device's and never stored. */ settingsPatch?: Partial<TableSettings>; /** Development only (/dev/world-lab): a world that is not in WORLDS, drawn in place of the chosen one. */ worldOverride?: World }) {
   countRender("Table");
   const [session, dispatch] = useReducer(sessionReducer, initialSession);
   const adapter = useRef<EngineAdapter | null>(null);
@@ -207,6 +208,8 @@ export default function Table({ createAdapter, exitHref, lookPanel, castHold = C
   // The card under the pointer goes straight to the stage (setRaised) and to the card panel (HoverCard): the table
   // itself does not render for a hover.
   const hover = useMemo(createHoverStore, []);
+  // The pile under the pointer goes the same way: to its own store, which only the pile's floating name reads.
+  const pileHover = useMemo(createPileStore, []);
   const raisedStage = useRef<{ setRaised(id: ObjectId | null): void } | null>(null);
   const setHovered = useCallback(
     (id: ObjectId | null) => {
@@ -1283,8 +1286,8 @@ export default function Table({ createAdapter, exitHref, lookPanel, castHold = C
   }, [keepLit, litOver, lowerTop, state, prompt, selection, index, stackLit, settings.tokenStacks, pileChoice, lifted, mine, mulliganUp, flying, spot, linger, liftSpot, droppedId, casting, ownIds, litIds, castHold.mode, castHold.size, castPlace, size.width, size.height, narrow, handBandNow, topOnField]);
 
   const scene = useMemo<Omit<StageScene, "dpr"> | null>(
-    () => (state && size.width > 0 ? { width: size.width, height: size.height, state, you, ui, reducedMotion, view, inset, narrow, mats, zoneNames: ZONE_NAMES } : null),
-    [state, size.width, size.height, you, ui, reducedMotion, view, inset, narrow, mats],
+    () => (state && size.width > 0 ? { width: size.width, height: size.height, state, you, ui, reducedMotion, view, inset, narrow, mats, zoneNames: ZONE_NAMES, zoneFrames: settings.zoneFrames } : null),
+    [state, size.width, size.height, you, ui, reducedMotion, view, inset, narrow, mats, settings.zoneFrames],
   );
 
   // One seat's table is drawn as the painted battlefield; only the overview of every table keeps the old drawing.
@@ -1334,6 +1337,7 @@ export default function Table({ createAdapter, exitHref, lookPanel, castHold = C
   };
   const handlers: CanvasHandlers = {
     onHover: setHovered,
+    onPile: pileHover.set,
     onTap,
     onInspect: (id) => {
       setHovered(null);
@@ -1704,7 +1708,7 @@ export default function Table({ createAdapter, exitHref, lookPanel, castHold = C
   const fatal = isFatal(session.errorCode) && session.link === "closed" ? session.errorCode : null;
 
   return (
-    <div ref={root} className="play-table font-sans" style={{ ...worldVars(worldOf(settings.world)), [PACE_VAR]: pace } as React.CSSProperties} onPointerMove={(event) => ((pointerX.current = event.clientX), (pointerY.current = event.clientY))}
+    <div ref={root} className="play-table font-sans" style={{ ...worldVars(worldOverride ?? worldOf(settings.world)), [PACE_VAR]: pace } as React.CSSProperties} onPointerMove={(event) => ((pointerX.current = event.clientX), (pointerY.current = event.clientY))}
       onPointerDownCapture={(event) => ((shiftDown.current = event.shiftKey), (holdDown.current = event.ctrlKey || event.metaKey))}
       onContextMenu={seatMenu.onContextMenu /* manual: a player's menu by hand */}
     >
@@ -1722,9 +1726,10 @@ export default function Table({ createAdapter, exitHref, lookPanel, castHold = C
           )}
           {(view.kind === "seat" || leavingView === "seat") && (
             <div className="play-canvas" data-leaving={leavingView === "seat" || undefined}>
-              <PaintedCanvas scene={painted} world={settings.world} view={settings.view} handlers={handlers} events={fxEvents} look={cardLook} onFail={() => setGlOff(true)} onStage={setPaintedStage} />
+              <PaintedCanvas scene={painted} world={settings.world} worldOverride={worldOverride} view={settings.view} handlers={handlers} events={fxEvents} look={cardLook} onFail={() => setGlOff(true)} onStage={setPaintedStage} />
             </div>
           )}
+          <ZoneLabel store={pileHover} state={state} you={you} off={!settings.zoneLabels} width={size.width} />
           </div>
         </GlBoundary>
       )}

@@ -1081,6 +1081,42 @@
   transform: translate(-50%, -100%);
 }
 
+/* The name of the pile under the pointer (ZoneLabel.tsx), just above the pile: small spaced capitals in the table's
+   ink, with the same dark edge the hit number has so they read on any painting. Nothing around them, no clicks. */
+.play-pile-name {
+  position: absolute;
+  z-index: 2;
+  padding-bottom: 7px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink);
+  pointer-events: none;
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 1),
+    0 0 4px rgba(0, 0, 0, 0.9),
+    0 1px 8px rgba(0, 0, 0, 0.85),
+    0 0 18px rgba(var(--w-deep), 0.95);
+  transform: translate(-50%, -100%);
+  animation: play-pile-name 0.16s ease-out both;
+}
+.play-pile-name[data-side="start"],
+.play-pile-name[data-side="end"] {
+  transform: translate(0, -100%);
+}
+@keyframes play-pile-name {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .play-pile-name {
+    animation: none;
+  }
+}
+
 .play-rise {
   animation: play-rise 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }

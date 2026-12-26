@@ -307,6 +307,9 @@ export function TopBand(props: TopBandProps) {
               <button type="button" role="menuitemcheckbox" aria-checked={settings.zoneFrames} className="play-menu-row" title={t("table.zoneFrames.hint")} onClick={() => onSettings({ zoneFrames: !settings.zoneFrames })}>
                 {t("table.zoneFrames")} <span className="play-caps">{onOff(settings.zoneFrames)}</span>
               </button>
+              <button type="button" role="menuitemcheckbox" aria-checked={settings.zoneLabels} className="play-menu-row" title={t("table.zoneLabels.hint")} onClick={() => onSettings({ zoneLabels: !settings.zoneLabels })}>
+                {t("table.zoneLabels")} <span className="play-caps">{onOff(settings.zoneLabels)}</span>
+              </button>
               <button
                 type="button"
                 role="menuitem"
@@ -385,7 +388,8 @@ export function TopBand(props: TopBandProps) {
                 const range = CARD_LOOK[key];
                 const label = t(`table.${key}`);
                 // Each as a share of the designed look, which is 100%.
-                const shown = `${Math.round((settings[key] / range.value) * 100)}%`;
+                // A setting whose designed value is zero (ambient) has no "100%" of its own: show it against its top.
+                const shown = `${Math.round((settings[key] / (range.value || range.max)) * 100)}%`;
                 return (
                   <label key={key} className="play-menu-row play-range-row">
                     <span className="play-range-name">{label}</span>

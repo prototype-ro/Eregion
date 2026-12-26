@@ -22,6 +22,7 @@ import { CARD_RATIO, handHeight, planHand, planStack } from "@/lib/play/layout";
 import { cardMarks, marksKey, tabHeight, type CardMarks } from "@/lib/play/marks";
 import type { GameObject, ObjectId, SeatId, TableState } from "@/lib/play/protocol";
 import { pileMarks } from "@/lib/play/actions";
+import { pileCount, pileNamed, pileUnder, type PileAt, type PileBox } from "@/lib/play/zonePiles";
 import { boxAt, clearPlace, LIT_WEIGHT, type Box, type Obstacle } from "@/lib/play/placement";
 import { clearHold } from "@/lib/play/castHold";
 import { emptyReflow, heldPiles, holdsDone, planReflow, remember, type ReflowState } from "@/lib/play/reflow";
@@ -57,7 +58,10 @@ export interface PaintedScene {
   /** The state's seq and the link's hello count: effects play only between frames of one link, in order. */
   seq: number;
   epoch: number;
-  /** The iron frames around the four zone slots; absent means shown. */
+  /**
+   * The iron frames around the four zone slots. Off (the player's default, worlds.ts) only the cards lie on the
+   * ground and an empty pile shows nothing. Absent means shown, for the labs that never say.
+   */
   zoneFrames?: boolean;
   /** `state` indexed by id (diff.indexState), when the caller has it already: the stage then does not index it again. */
   index?: Map<ObjectId, Placed>;
@@ -89,6 +93,8 @@ const RELIGHT = 1;
 /** A lying card's underside above the ground, and the height one card adds to a pile. */
 const GROUND = 0.0016;
 const STEP = CARD_T + 0.0003;
+/** How far the card under a graveyard's top is turned (radians) when the piles have no frames: enough to read as a heap. */
+const GRAVE_ASKEW = 0.16;
 /** A card let go over the field lies on top of what is there, not in the same plane as it (where it can be lost). */
 const DROP_Y = 0.012;
 /** A card backed out of flies home to the hand in this long (seconds), eased like other card moves. */
@@ -520,6 +526,8 @@ export class PaintedStage {
   private readonly hitMeshes: THREE.Object3D[] = [];
   private readonly hitFound: THREE.Intersection[] = [];
   private readonly hitNdc = new THREE.Vector2();
+  /** Where the four piles of the seat on view lie on the ground, for the pointer (pileAt): the ones that answer it. */
+  private pileBoxes: PileBox[] = [];
   private reduced = false;
   private dirty = true;
   private disposed = false;
@@ -657,11 +665,25 @@ export class PaintedStage {
     // and what glows by itself. With them the game's own lights (the fire's flicker, the flash of a card landing,
     // the sun's gleam as the camera leans) shade the painted ground. The painted light stays; only changing light
     // is added.
-    const mapsMap = this.loader.load(view.plate.replace(".jpg", "-maps.jpg"), () => (this.dirty = true));
-    mapsMap.colorSpace = THREE.NoColorSpace;
-    const glowsMap = this.loader.load(view.plate.replace(".jpg", "-glow.jpg"), () => (this.dirty = true));
-    glowsMap.colorSpace = THREE.NoColorSpace;
-    this.owned.push(plateMap, mapsMap, glowsMap);
+    // A painting without them (not baked yet, or tried from a file in the world lab) is flat, matte ground that
+    // glows nowhere: plain lighting, nothing breaks.
+    const companion = (suffix: string, uniform: "uMaps" | "uGlows", plain: [number, number, number]): THREE.Texture => {
+      const flat = new THREE.DataTexture(new Uint8Array([...plain, 255]), 1, 1);
+      flat.colorSpace = THREE.NoColorSpace;
+      flat.needsUpdate = true;
+      this.owned.push(flat);
+      if (!view.plate.endsWith(".jpg")) return flat;
+      const map = this.loader.load(view.plate.replace(/\.jpg$/, `${suffix}.jpg`), () => (this.dirty = true), undefined, () => {
+        this.shade[uniform].value = flat;
+        this.dirty = true;
+      });
+      map.colorSpace = THREE.NoColorSpace;
+      this.owned.push(map);
+      return map;
+    };
+    const mapsMap = companion("-maps", "uMaps", [128, 128, 255]);
+    const glowsMap = companion("-glow", "uGlows", [0, 255, 0]);
+    this.owned.push(plateMap);
     this.shade = {
       uPlate: { value: plateMap },
       uMaps: { value: mapsMap },
@@ -1168,6 +1190,20 @@ export class PaintedStage {
       frame.position.set(x, 0.0004, z0 + dz);
     });
 
+    // What the pointer finds as a pile (pileAt): each pile's footprint, the command zone as wide as its commanders.
+    // An empty pile with no frame is bare ground and answers nothing.
+    const framed = next.zoneFrames !== false;
+    this.pileBoxes = (
+      [
+        ["exile", layout.exile, 1],
+        ["graveyard", layout.grave, 1],
+        ["command", layout.commander, 1 + 0.5 * Math.max(0, seat.command.length - 1)],
+        ["library", layout.library, 1],
+      ] as const
+    )
+      .filter(([kind]) => pileNamed(pileCount(seat, kind), framed))
+      .map(([kind, [x, dz, k], wide]) => ({ kind, x, z: z0 + dz, w: CARD_W * k * wide, d: CARD_H * k }));
+
     const want = new Map<string, WantLying>();
     // How wide a card lying at this depth is on the screen: farther rows are smaller where the view is across the field.
     const pxAt = (z: number, width: number) => (project(view, width / 2, 0, z)[0] - project(view, -width / 2, 0, z)[0]) * this.fit.scale;
@@ -1233,9 +1269,12 @@ export class PaintedStage {
     });
     for (const [zone, slot] of [["graveyard", layout.grave], ["exile", layout.exile]] as const) {
       const list = seat[zone];
+      // With no frame to say which pile is which, the graveyard is the untidy one: the card under its top lies
+      // askew, as discarded cards do, while exile stays square. The top card keeps its place either way.
+      const askew = zone === "graveyard" && !framed ? GRAVE_ASKEW : 0.05;
       list.slice(-2).forEach((object, order, shown) => {
         const top = order === shown.length - 1;
-        lay(object, slot[0], order, z0 + slot[1], slot[2], false, top ? 0 : 0.05, false, top);
+        lay(object, slot[0], order, z0 + slot[1], slot[2], false, top ? 0 : askew, false, top);
       });
       this.setCount(this.pileTags[zone], list.length > 1 ? list.length : 0, slot, pxAt);
     }
@@ -2512,6 +2551,21 @@ export class PaintedStage {
   /** What is under a pixel: a card held up first, else the nearest card on the ground. */
   hit(px: number, py: number): StageHit {
     if (!this.now || this.disposed) return NO_HIT;
+    const best = this.heldAt(px, py);
+    if (best) return { kind: "object", id: best.id };
+    // Asked on every frame the pointer moves: the lists are reused, nothing is made for the asking.
+    const meshes = this.hitMeshes;
+    meshes.length = 0;
+    for (const card of this.lying.values()) if (card.pickable) meshes.push(card.mesh);
+    this.raycaster.setFromCamera(this.hitNdc.set((px / this.width) * 2 - 1, -(py / this.height) * 2 + 1), this.camera);
+    const hits = this.hitFound;
+    hits.length = 0;
+    this.raycaster.intersectObjects(meshes, false, hits);
+    return hits.length > 0 ? { kind: "object", id: (hits[0].object.userData.view as Lying).id } : NO_HIT;
+  }
+
+  /** The topmost card held up on the screen (the hand, the stack) under a pixel. */
+  private heldAt(px: number, py: number): Held | null {
     let best: Held | null = null;
     for (const up of this.held.values()) {
       if (up.id.startsWith(HAND_BACK)) continue;
@@ -2523,16 +2577,27 @@ export class PaintedStage {
       const ly = -dx * sin + dy * cos;
       if (Math.abs(lx) <= up.toW / 2 && Math.abs(ly) <= (up.toW * CARD_RATIO) / 2 && (!best || up.order > best.order)) best = up;
     }
-    if (best) return { kind: "object", id: best.id };
-    // Asked on every frame the pointer moves: the lists are reused, nothing is made for the asking.
-    const meshes = this.hitMeshes;
-    meshes.length = 0;
-    for (const card of this.lying.values()) if (card.pickable) meshes.push(card.mesh);
+    return best;
+  }
+
+  /**
+   * The pile of the seat on view under a pixel (graveyard, exile, command zone, library), with the screen point its
+   * name is written above: the middle of its far edge. Null over a card held up, which covers the ground, and over
+   * an empty pile that has no frame. Asked as often as `hit`; it makes one small object when it finds a pile.
+   */
+  pileAt(px: number, py: number): PileAt | null {
+    const now = this.now;
+    if (!now || this.disposed || this.pileBoxes.length === 0 || this.heldAt(px, py)) return null;
     this.raycaster.setFromCamera(this.hitNdc.set((px / this.width) * 2 - 1, -(py / this.height) * 2 + 1), this.camera);
-    const hits = this.hitFound;
-    hits.length = 0;
-    this.raycaster.intersectObjects(meshes, false, hits);
-    return hits.length > 0 ? { kind: "object", id: (hits[0].object.userData.view as Lying).id } : NO_HIT;
+    const ray = this.raycaster.ray;
+    if (ray.direction.y > -1e-6) return null;
+    const reach = (GROUND - ray.origin.y) / ray.direction.y;
+    const kind = pileUnder(this.pileBoxes, ray.origin.x + ray.direction.x * reach, ray.origin.z + ray.direction.z * reach, 0.003);
+    const box = kind && this.pileBoxes.find((each) => each.kind === kind);
+    const seat = now.state.seats[now.seat] ?? now.state.seats[0];
+    if (!box || !seat) return null;
+    const at = this.screen(this.scratch.set(box.x, GROUND + CARD_T, box.z - box.d / 2));
+    return { seat: seat.id, kind: box.kind, x: Math.round(at.x), y: Math.round(at.y) };
   }
 
   /** A drag slides the painting sideways, where it is wider than the screen can show. */
